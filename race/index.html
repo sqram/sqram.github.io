@@ -213,7 +213,7 @@
         <li>Left grip: swap with the gunner</li>
         <li>As gunner: point the right controller and pull its trigger to shoot</li>
         <li>Hold the left-hand shield toward incoming shots</li>
-        <li>B: reset · A: race again</li>
+        <li>B: reset · A: race again · hold A: quit to the menu</li>
         <li>Thumbstick click: front flip</li>
         <li>X or Y: recentre your seat</li>
       </ul></div>
@@ -278,6 +278,7 @@
     <p class="note" id="lobbyNote" role="status"></p>
     <div class="row">
       <button class="btn primary" id="lobbyStartBtn" type="button" disabled>Start race</button>
+      <button class="btn" id="lobbyVrBtn" type="button" disabled>Enter VR</button>
       <button class="btn" id="lobbyLeaveBtn" type="button">Leave lobby</button>
     </div>
   </div>
@@ -314,7 +315,7 @@ const V3 = THREE.Vector3;
 const $ = id => document.getElementById(id);
 let LAPS = 3;
 const W = 12, LANES = [-9, -3, 3, 9];
-const MAX_V = 68, BOOST_V = 86, ACC = 15, BRAKE = 32, A_LAT = 22;
+const MAX_V = 68, BOOST_V = 86, ACC = 15, BRAKE = 32, A_LAT = 22, P_AI_PACE = 1.02;
 const isTouch = matchMedia('(pointer: coarse)').matches;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1775,6 +1776,289 @@ function buildBaganWorld() {
   startGate('#9c4a2a', 'BAGAN', '#f3e3c0', '#7a2e16');
 }
 
+// ===== Pine Hollow scenery: a small town at night in the early 1980s, on a long loop. Main street with neon shop signs,
+// a cinema and the water tower; the suburbs, some houses strung with chasing Christmas lights; dark pine woods; a fenced
+// government lab under floodlights and a sweeping searchlight; then a glowing red tear in the world that the road runs
+// through, into a dead zone of grey trees, drifting ash and red lightning; and back past a quarry lake and a radio mast.
+function buildPineWorld() {
+  const scene = world;
+  const left = (i, off) => [px[i] + tz[i] * off, pz[i] - tx[i] * off];
+  const near = (x, z) => { let d2 = Infinity, bi = 0; for (let i = 0; i < S; i += 5) { const dx = px[i] - x, dz = pz[i] - z, d = dx * dx + dz * dz; if (d < d2) { d2 = d; bi = i; } } return [Math.sqrt(d2), bi]; };
+  const ss = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+  const box = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0), o = new THREE.Object3D(), c = new THREE.Color();
+  const put = (inst, k, x, y, z, ry, sx, sy, sz, color) => { o.position.set(x, y, z); o.rotation.set(0, ry, 0); o.scale.set(sx, sy, sz); o.updateMatrix(); inst.setMatrixAt(k, o.matrix); if (color != null) inst.setColorAt(k, c.set(color)); };
+  const single = (geo, mat, x, y, z, sx, sy, sz, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); (parent || scene).add(m); return m; };
+  const merge = gs => {
+    const P = [], N = [], U = [];
+    for (const g0 of gs) {
+      const g = g0.index ? g0.toNonIndexed() : g0, p = g.attributes.position.array, n = g.attributes.normal.array, u = g.attributes.uv && g.attributes.uv.array;
+      for (let k = 0; k < p.length; k++) { P.push(p[k]); N.push(n[k]); }
+      for (let k = 0; k < p.length / 3 * 2; k++) U.push(u ? u[k] : 0);
+    }
+    const m = new THREE.BufferGeometry();
+    m.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); m.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    return m;
+  };
+  // where each part of the town lies, as a share of the way round the lap
+  const zone = i => { const f = i / S; return f < .07 || f > .95 ? 'town' : f < .25 ? 'burbs' : f < .47 ? 'woods' : f < .57 ? 'lab' : f < .74 ? 'rift' : f < .9 ? 'lake' : 'woods'; };
+  const outward = (i, off) => { const a = left(i, off), b = left(i, -off), da = Math.hypot(a[0] - CX, a[1] - CZ), db = Math.hypot(b[0] - CX, b[1] - CZ); return da > db ? [a, 1] : [b, -1]; };
+  const CX = 470, CZ = -930;
+  const riftI = Math.floor(S * .6), [rcx, rcz] = left(Math.floor(S * .66), 0);   // the tear, and the middle of the dead zone
+  const [[lakeX, lakeZ]] = outward(Math.floor(S * .82), W + 250), LAKE_R = 210;
+
+  buildRoad(0x2c2a34, { glow: false, tex: makeRoadTex('#26252b', '#d8d4c0', '#e8c23a') });
+
+  // ---- the ground: dark grass and fields, darkened and reddened through the dead zone, a quarry lake, low hills far off
+  const grassTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#b8c0b0'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1800; i++) { g.fillStyle = rnd() < .5 ? `rgba(0,0,0,${rnd() * .22})` : `rgba(255,255,255,${rnd() * .1})`; g.fillRect(rnd() * w, rnd() * h, 2, 2); } });
+  grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
+  const ground = (x, z) => {
+    const far = Math.hypot(x - CX, z - CZ), lk = Math.hypot(x - lakeX, z - lakeZ);
+    return -7 * (1 - ss(LAKE_R - 30, LAKE_R + 20, lk)) + ss(2600, 3600, far) * (90 + 50 * Math.sin(Math.atan2(z - CZ, x - CX) * 7));
+  };
+  (() => {
+    const g = new THREE.PlaneGeometry(9000, 9000, 150, 150).rotateX(-Math.PI / 2), p = g.attributes.position, uv = g.attributes.uv, col = [];
+    for (let v = 0; v < p.count; v++) {
+      const x = p.getX(v) + CX, z = p.getZ(v) + CZ, y = ground(x, z), dead = 1 - ss(250, 700, Math.hypot(x - rcx, z - rcz));
+      p.setXYZ(v, x, y - .02, z); uv.setXY(v, x / 20, z / 20);
+      const field = ss(.5, .8, Math.sin(x * .009) * Math.cos(z * .011 + Math.sin(x * .004)));
+      col.push((.16 + .04 * field) * (1 - dead) + .22 * dead, (.21 + .05 * field) * (1 - dead) + .09 * dead, (.17 - .02 * field) * (1 - dead) + .1 * dead);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: grassTex, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 16 })));
+  })();
+  const waveTex = makeWaveTex();
+  const lake = new THREE.Mesh(new THREE.CircleGeometry(LAKE_R + 10, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x0c1424, metalness: .6, roughness: .25, normalMap: waveTex, normalScale: new THREE.Vector2(.5, .5), envMapIntensity: 1.2 }));
+  lake.position.set(lakeX, -1.4, lakeZ); scene.add(lake);
+  const cliffs = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x5a5a62 }), 40);
+  for (let k = 0; k < 40; k++) { const a = Math.atan2(lakeZ - CZ, lakeX - CX) + (k / 39 - .5) * Math.PI * 1.1, r = LAKE_R + 10 + rnd() * 20, s = 10 + rnd() * 18; put(cliffs, k, lakeX + Math.cos(a) * r, -2, lakeZ + Math.sin(a) * r, rnd() * 6, s, s * (.6 + rnd() * .8), s); }
+  scene.add(cliffs);   // the quarry face, on the far side of the lake from the road
+
+  // ---- sodium street lamps through the town and the suburbs
+  const lampAt = []; for (let i = 0; i < S; i += Math.round(40 / SP)) if (zone(i) === 'town' || zone(i) === 'burbs') [-1, 1].forEach(sd => lampAt.push([i, sd]));
+  const poles = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x3a3a44 }), lampAt.length);
+  const bulbs = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial({ color: 0xffc070 }), lampAt.length);
+  const pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(16, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9a40, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .38 }), lampAt.length);
+  lampAt.forEach(([i, sd], k) => {
+    const [x, z] = left(i, sd * (W + 1.6)), [bx, bz] = left(i, sd * (W + .4)), [gx, gz] = left(i, sd * (W - 3));
+    put(poles, k, x, 0, z, hd[i], .2, 8, .2); put(bulbs, k, bx, 7.6, bz, hd[i], 2, .2, .5); put(pools, k, gx, .06, gz, 0, 1, 1, 1);
+  });
+  scene.add(poles, bulbs, pools);
+
+  // window glow: some lit, most dark; shopfronts get a lit display window at street level
+  const mkWin = shop => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (rnd() < .35) { g.globalAlpha = .5 + rnd() * .5; g.fillStyle = rnd() < .8 ? '#ffcf86' : '#9fd0ff'; g.fillRect(x * 32 + 8, y * 32 + 8, 16, 14); }
+    if (shop) { g.globalAlpha = .9; g.fillStyle = '#ffd9a0'; g.fillRect(6, 96, w - 12, 26); }
+  });
+  const shopWin = mkWin(true), houseWin = mkWin(false);
+
+  // ---- main street: brick shopfronts square to the road, neon signs over many of them
+  const lots = [];
+  for (let i = 0; i < S; i += Math.round(30 / SP)) if (zone(i) === 'town') [-1, 1].forEach(sd => lots.push([i, sd]));
+  const shops = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveMap: shopWin }), lots.length);
+  const cornice = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x3a2a26 }), lots.length);
+  const names = [['ARCADE', '#ff3bd0'], ['DINER', '#4de8ff'], ['VIDEO', '#ffb347'], ['HARDWARE', '#ff5a4a'], ['RECORDS', '#7dff8a'], ['BOWL', '#4de8ff'], ['CINEMA', '#ffd23a'], ['PHARMACY', '#7dff8a'], ['DONUTS', '#ff3bd0'], ['BARBER', '#ff5a4a']];
+  const bricks = [0x6a3a30, 0x7a4636, 0x5a3a34, 0x6e5040, 0x584848];
+  lots.forEach(([i, sd], k) => {
+    const dep = 18, wid = 24, hgt = k % 4 === 0 ? 13 : 8 + (k % 3) * 1.5, [x, z] = left(i, sd * (W + 11 + dep / 2));
+    put(shops, k, x, 0, z, hd[i], dep, hgt, wid, bricks[k % bricks.length]); put(cornice, k, x, hgt, z, hd[i], dep + .8, .6, wid + .8);
+    if (k % 3 === 2) return;
+    const [nm, css] = names[k % names.length], tex = canvasTex(512, 128, (g, w, h) => {
+      g.font = 'bold 76px Audiowide, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.shadowColor = css; g.shadowBlur = 20; g.fillStyle = css; g.fillText(nm, w / 2, h / 2 + 4, w - 30); g.shadowBlur = 0; g.globalAlpha = .6; g.fillStyle = '#fff'; g.fillText(nm, w / 2, h / 2 + 4, w - 30);
+    });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(17, 4.2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    const [sx, sz] = left(i, sd * (W + 10.6)); sign.position.set(sx, Math.min(hgt - 1.2, 8.5), sz); sign.rotation.y = hd[i] - sd * Math.PI / 2; scene.add(sign);
+  });
+  scene.add(shops, cornice);
+
+  // the water tower over the rooftops, with the town's name round the tank
+  (() => {
+    const [[x, z]] = outward(Math.floor(S * .03), W + 70);
+    const steel = new THREE.MeshLambertMaterial({ color: 0x7a8088 });
+    [[-4, -4], [4, -4], [-4, 4], [4, 4]].forEach(([dx, dz]) => single(box, steel, x + dx, 0, z + dz, .6, 30, .6));
+    const nameTex = canvasTex(1024, 128, (g, w, h) => { g.fillStyle = '#c8ccd0'; g.fillRect(0, 0, w, h); g.font = 'bold 70px Georgia, serif'; g.fillStyle = '#2a2e3a'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('PINE HOLLOW', w / 4, h / 2); g.fillText('PINE HOLLOW', w * 3 / 4, h / 2); });
+    single(new THREE.CylinderGeometry(8, 8, 9, 28), new THREE.MeshLambertMaterial({ map: nameTex }), x, 34.5, z, 1, 1, 1);
+    single(new THREE.ConeGeometry(8.6, 4, 28), steel, x, 41, z, 1, 1, 1);
+    const red = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2020, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    red.position.set(x, 43.5, z); red.scale.set(5, 5, 1); scene.add(red);
+  })();
+
+  // ---- the suburbs: houses with pitched roofs set back behind their lawns; some strung with Christmas lights
+  const homes = [];
+  for (let i = 0; i < S; i += Math.round(36 / SP)) if (zone(i) === 'burbs') [-1, 1].forEach(sd => { if (rnd() < .85) homes.push([i, sd]); });
+  const walls = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveMap: houseWin }), homes.length);
+  const prism = new THREE.CylinderGeometry(1, 1, 1, 3).rotateX(-Math.PI / 2).translate(0, .5, 0);   // a ridge along its length, apex up
+  const roofs = new THREE.InstancedMesh(prism, new THREE.MeshLambertMaterial({ color: 0xffffff }), homes.length);
+  const siding = [0x8a9aa8, 0xb0a890, 0x9a8a7a, 0x8aa090, 0xa8a0b0, 0xc0b8a0], shingles = [0x3a3438, 0x4a3a30, 0x2e3440];
+  const lightsA = [], lightsB = [], colsA = [], colsB = [], bulbCols = [[1, .2, .2], [.2, 1, .3], [.3, .5, 1], [1, .85, .2], [1, .5, .1]];
+  homes.forEach(([i, sd], k) => {
+    const dep = 12, wid = 16 + rnd() * 6, hgt = rnd() < .4 ? 7 : 4, off = W + 22 + dep / 2 + rnd() * 6, [x, z] = left(i, sd * off);
+    put(walls, k, x, 0, z, hd[i], dep, hgt, wid, siding[k % siding.length]); put(roofs, k, x, hgt, z, hd[i], dep * .62, 3.4, wid + 1, shingles[k % shingles.length]);
+    if (rnd() < .4) for (let q = 0, n = Math.floor(wid / .6); q <= n; q++) {   // a string of bulbs along the front eave, every other one on the second circuit
+      const along = -wid / 2 + q * wid / n, [ex, ez] = left(i, sd * (off - dep / 2 - .15)), b = bulbCols[(q + k) % 5];
+      const p = [ex + tx[i] * along, hgt - .2 - Math.abs(Math.sin(q * .9)) * .25, ez + tz[i] * along];
+      (q % 2 ? lightsA : lightsB).push(...p); (q % 2 ? colsA : colsB).push(...b);
+    }
+  });
+  scene.add(walls, roofs);
+  const bulbSet = (pos, col) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); const p = new THREE.Points(g, new THREE.PointsMaterial({ size: .55, vertexColors: true, transparent: true, depthWrite: false })); scene.add(p); return p; };
+  const chaseA = bulbSet(lightsA, colsA), chaseB = bulbSet(lightsB, colsB);
+
+  // ---- the lab: low concrete blocks behind a chain-link fence, floodlit, a searchlight sweeping the sky
+  const labI = Math.floor(S * .52), [[labX, labZ], labSd] = outward(labI, W + 120);
+  (() => {
+    const concrete = new THREE.MeshLambertMaterial({ color: 0x8a8c90, emissive: 0xffffff, emissiveMap: houseWin });
+    [[0, 0, 140, 22, 70], [-95, 30, 50, 14, 40], [90, -25, 40, 30, 40], [20, 60, 60, 10, 30]].forEach(([dx, dz, w, h, d]) => {
+      const m = single(box, concrete, 0, 0, 0, w, h, d); m.position.set(labX + tx[labI] * dx + tz[labI] * labSd * dz, 0, labZ + tz[labI] * dx - tx[labI] * labSd * dz); m.rotation.y = hd[labI];
+    });
+    const fenceTex = canvasTex(64, 64, (g, w, h) => { g.strokeStyle = 'rgba(200,210,220,.9)'; g.lineWidth = 2; for (let k = -64; k < 128; k += 12) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 64, 64); g.stroke(); g.beginPath(); g.moveTo(k + 64, 0); g.lineTo(k, 64); g.stroke(); } });
+    fenceTex.wrapS = fenceTex.wrapT = THREE.RepeatWrapping; fenceTex.repeat.set(4, 1);
+    const fence = [];
+    for (let i = Math.floor(S * .47); i < S * .57; i += Math.round(10 / SP)) fence.push(i);
+    const panels = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0, .5, 0).rotateY(Math.PI / 2), new THREE.MeshBasicMaterial({ map: fenceTex, transparent: true, alphaTest: .3, side: THREE.DoubleSide, color: 0x9aa4b0 }), fence.length);
+    const fposts = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x5a5e66 }), fence.length);
+    fence.forEach((i, k) => { const [x, z] = left(i, labSd * (W + 16)); put(panels, k, x, 0, z, hd[i], 1, 3.6, 10.2); put(fposts, k, x, 0, z, hd[i], .15, 3.9, .15); });
+    scene.add(panels, fposts);
+    const signTex = canvasTex(512, 160, (g, w, h) => { g.fillStyle = '#e8e4d8'; g.fillRect(0, 0, w, h); g.fillStyle = '#b81c1c'; g.fillRect(0, 0, w, 44); g.font = 'bold 34px Arial, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('WARNING', w / 2, 34); g.fillStyle = '#1a1a1a'; g.font = 'bold 40px Arial, sans-serif'; g.fillText('RESTRICTED AREA', w / 2, 96); g.font = '24px Arial, sans-serif'; g.fillText('NO TRESPASSING BEYOND THIS POINT', w / 2, 136); });
+    [.49, .53].forEach(f => { const i = Math.floor(S * f), [x, z] = left(i, labSd * (W + 15.8)), s = new THREE.Mesh(new THREE.PlaneGeometry(4, 1.25), new THREE.MeshBasicMaterial({ map: signTex })); s.position.set(x, 2.2, z); s.rotation.y = hd[i] - labSd * Math.PI / 2; scene.add(s); });
+    const flood = []; for (let i = Math.floor(S * .48); i < S * .56; i += Math.round(60 / SP)) flood.push(i);
+    const fp = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x4a4e56 }), flood.length), fg = new THREE.InstancedMesh(new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xd8f0ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .3 }), flood.length * 2);
+    flood.forEach((i, k) => { const [x, z] = left(i, labSd * (W + 18)), [gx, gz] = left(i, labSd * (W + 6)), [hx, hz] = left(i, labSd * (W + 30)); put(fp, k, x, 0, z, 0, .4, 14, .4); put(fg, k * 2, gx, .07, gz, 0, 1, 1, 1); put(fg, k * 2 + 1, hx, .07, hz, 0, 1, 1, 1); });
+    scene.add(fp, fg);
+  })();
+  const beam = new THREE.Group(); beam.position.set(labX, 24, labZ); scene.add(beam);
+  const beamCone = single(new THREE.ConeGeometry(16, 260, 20, 1, true).translate(0, -130, 0).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xcfe6ff, transparent: true, opacity: .07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }), 0, 0, 0, 1, 1, 1, beam);
+  beamCone.rotation.x = -.55;
+  const roofRed = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff1a1a, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  roofRed.position.set(labX, 26, labZ); roofRed.scale.set(7, 7, 1); scene.add(roofRed);
+
+  // ---- the tear: a ragged red-lit wound across the road, and past it the dead zone
+  const tear = new THREE.Group(); tear.position.set(px[riftI], 0, pz[riftI]); tear.rotation.y = hd[riftI]; scene.add(tear);
+  const edge = [];
+  (() => {
+    const aw = W + 2.5, top = 17, hw = W + 22, sh = new THREE.Shape(), jag = () => (rnd() - .5) * 2.4;
+    sh.moveTo(-hw, 0); sh.lineTo(-aw, 0);
+    for (let k = 1; k <= 12; k++) { const u = k / 12, a = Math.PI - u * Math.PI, x = Math.cos(a) * aw + (k < 12 ? jag() : 0), y = Math.sin(a) * top * (u < .5 ? 1 : 1) + (k < 12 ? jag() : 0); sh.lineTo(x, Math.max(0, y)); edge.push([x, Math.max(0, y)]); }
+    sh.lineTo(hw, 0);
+    for (let k = 1; k < 10; k++) { const u = k / 10, a = u * Math.PI; sh.lineTo(Math.cos(a) * hw * (1 + jag() * .04), Math.sin(a) * (top + 12) + jag() * 2); }
+    sh.closePath();
+    const flesh = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 2.5, bevelEnabled: false }).translate(0, 0, -1.25), new THREE.MeshLambertMaterial({ color: 0x3a0c10, emissive: 0x2a0204 }));
+    tear.add(flesh);
+    edge.unshift([-aw, 0]);
+    const curve = new THREE.CatmullRomCurve3(edge.map(([x, y]) => new THREE.Vector3(x, y, 0)));
+    [-1.4, 1.4].forEach(z => { const rim = new THREE.Mesh(new THREE.TubeGeometry(curve, 60, .55, 6), new THREE.MeshBasicMaterial({ color: 0xff3a24 })); rim.position.z = z; tear.add(rim); });
+  })();
+  const tearGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a10, blending: THREE.AdditiveBlending, transparent: true, opacity: .6, depthWrite: false }));
+  tearGlow.position.set(0, 9, 0); tearGlow.scale.set(70, 50, 1); tear.add(tearGlow);
+  // tendrils snaking across the ground either side of the road through the dead zone
+  (() => {
+    const gs = [];
+    for (let k = 0; k < 26; k++) {
+      const i = Math.floor(S * (.6 + rnd() * .13)), sd = rnd() < .5 ? -1 : 1, pts = [];
+      let a = rnd() * 6.3, [x, z] = left(i, sd * (W + 3 + rnd() * 30));
+      for (let q = 0; q < 7; q++) { pts.push(new THREE.Vector3(x, .3 + rnd() * .5, z)); a += (rnd() - .5) * 1.4; x += Math.cos(a) * 6; z += Math.sin(a) * 6; }
+      gs.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, .35 + rnd() * .3, 5));
+    }
+    scene.add(new THREE.Mesh(merge(gs), new THREE.MeshLambertMaterial({ color: 0x2a1418, emissive: 0x1a0204 })));
+  })();
+  // drifting ash, always rising slowly through the dead zone
+  const ashN = 900, ashBase = new Float32Array(ashN * 3), ashPos = new Float32Array(ashN * 3);
+  for (let k = 0; k < ashN; k++) { const i = Math.floor(S * (.6 + rnd() * .14)), [x, z] = left(i, (rnd() - .5) * 140); ashBase[k * 3] = x; ashBase[k * 3 + 1] = rnd() * 30; ashBase[k * 3 + 2] = z; }
+  const ashGeo = new THREE.BufferGeometry(); ashGeo.setAttribute('position', new THREE.BufferAttribute(ashPos, 3));
+  const ash = new THREE.Points(ashGeo, new THREE.PointsMaterial({ size: .3, color: 0xd8c8c8, transparent: true, opacity: .75, depthWrite: false }));
+  ash.frustumCulled = false; scene.add(ash);
+  // red lightning above the dead zone
+  const bolts = [0, 1, 2].map(n => {
+    const pts = []; let x = rcx + (rnd() - .5) * 600, z = rcz + (rnd() - .5) * 600;
+    for (let y = 420; y > 140; y -= 30) { pts.push(new THREE.Vector3(x, y, z)); x += (rnd() - .5) * 40; z += (rnd() - .5) * 40; }
+    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 1.6, 4), new THREE.MeshBasicMaterial({ color: 0xff3020, fog: false }));
+    m.visible = false; scene.add(m); return m;
+  });
+
+  // ---- woods: dark pines thick along the road through the woods, sparser elsewhere; bare grey trees in the dead zone
+  const pineGeo = merge([new THREE.ConeGeometry(2.6, 5, 7).translate(0, 4.5, 0), new THREE.ConeGeometry(2, 4.2, 7).translate(0, 7, 0), new THREE.ConeGeometry(1.3, 3.4, 7).translate(0, 9.4, 0)]);
+  const deadGeo = merge([new THREE.CylinderGeometry(.12, .35, 9, 5).translate(0, 4.5, 0),
+    ...[[2.2, 4.8, .7], [-1.8, 6, -.8], [1.4, 7.2, 2.4]].map(([len, y, ry]) => new THREE.CylinderGeometry(.06, .16, len, 4).translate(0, len / 2, 0).rotateZ(-.9).rotateY(ry).translate(0, y, 0))]);
+  const pines = [], deads = [];
+  for (let k = 0; k < 26000 && pines.length < 2600; k++) {
+    const thick = rnd() < .6, i = Math.floor(rnd() * S), [x, z] = left(i, (rnd() < .5 ? -1 : 1) * (W + (thick ? 6 + rnd() * rnd() * 220 : 40 + rnd() * 700)));
+    const [d, ni] = near(x, z), zn = zone(ni);
+    if (d < W + 5 || Math.hypot(x - lakeX, z - lakeZ) < LAKE_R + 40 || Math.hypot(x - labX, z - labZ) < 150) continue;
+    if ((zn === 'town' || zn === 'burbs') && d < W + 50) continue;
+    if (thick && zn !== 'woods' && zn !== 'rift' && rnd() < .7) continue;   // the close-packed trees belong to the woods
+    if (zn === 'rift' && d < 260) { if (deads.length < 260) deads.push([x, z]); } else pines.push([x, z]);
+  }
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.25, .35, 2.5, 5).translate(0, 1.25, 0), new THREE.MeshLambertMaterial({ color: 0x2a2018 }), pines.length);
+  const needles = new THREE.InstancedMesh(pineGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), pines.length);
+  const greens = [0x1e3a28, 0x24442c, 0x1a3224, 0x2a4a30];
+  pines.forEach(([x, z], k) => { const s = .9 + rnd() * rnd() * 1.4, ry = rnd() * 6; put(trunks, k, x, 0, z, ry, s, s, s); put(needles, k, x, 0, z, ry, s, s * (.9 + rnd() * .4), s, greens[k % 4]); });
+  const dead = new THREE.InstancedMesh(deadGeo, new THREE.MeshLambertMaterial({ color: 0x4a4048 }), deads.length);
+  deads.forEach(([x, z], k) => { const s = .9 + rnd() * .9; put(dead, k, x, 0, z, rnd() * 6, s, s, s); });
+  scene.add(trunks, needles, dead);
+
+  // ---- the radio mast on the rise beyond the lake, its warning lights blinking
+  const [[mx, mz]] = outward(Math.floor(S * .86), W + 520);
+  single(new THREE.CylinderGeometry(.4, 3, 110, 4), new THREE.MeshLambertMaterial({ color: 0x8a3a30 }), mx, ground(mx, mz) + 55, mz, 1, 1, 1);
+  const mastLights = [36, 72, 110].map(y => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2020, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.position.set(mx, ground(mx, mz) + y, mz); s.scale.set(9, 9, 1); scene.add(s); return s; });
+
+  // ---- a colossal shadow creature looming over the dead zone on the horizon: a storm-dark body with long jointed limbs
+  // arching down to the ground. It keeps its distance like the sky does, and the red lightning shows it up.
+  const taper = (pts, r0, r1, seg) => {   // a tube along a curve that narrows from r0 to r1
+    const curve = new THREE.CatmullRomCurve3(pts), fr = curve.computeFrenetFrames(seg, false), P = [], idx = [], R = 6;
+    for (let s = 0; s <= seg; s++) {
+      const u = s / seg, at = curve.getPointAt(u), r = r0 + (r1 - r0) * Math.pow(u, .8), n = fr.normals[s], b = fr.binormals[s];
+      for (let k = 0; k < R; k++) { const a = k / R * Math.PI * 2, cs = Math.cos(a) * r, sn = Math.sin(a) * r; P.push(at.x + n.x * cs + b.x * sn, at.y + n.y * cs + b.y * sn, at.z + n.z * cs + b.z * sn); }
+    }
+    for (let s = 0; s < seg; s++) for (let k = 0; k < R; k++) { const a = s * R + k, bq = s * R + (k + 1) % R; idx.push(a, a + R, bq, bq, a + R, bq + R); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  };
+  const beastMat = new THREE.MeshBasicMaterial({ color: 0x14070c, fog: false });
+  const beast = new THREE.Group(); scene.add(beast);
+  const beastDir = new THREE.Vector3(rcx - CX, 0, rcz - CZ).normalize();
+  beast.rotation.y = Math.atan2(beastDir.x, beastDir.z);   // its local +z points away from the viewer
+  [[0, 0, 0, 260], [-140, -60, 40, 190], [150, -40, -30, 200], [-40, 110, 60, 170], [60, -150, 20, 160], [0, 170, -40, 120]].forEach(([x, y, z, r]) =>
+    single(new THREE.SphereGeometry(1, 14, 10), beastMat, x, 980 + y, z, r * 1.25, r * .8, r, beast));   // the body: a knot of storm-dark masses
+  const limbs = [];
+  for (let k = 0; k < 9; k++) {   // long limbs fanning out to both sides, each bending at a high knee before reaching down past the horizon
+    const side = k % 2 ? 1 : -1, spread = (Math.floor(k / 2) + .5) / 4.5, reach = 700 + spread * 900, kneeH = 1150 + rnd() * 350;
+    const pivot = new THREE.Group(); pivot.position.set(0, 950, 0); beast.add(pivot);
+    const pts = [new THREE.Vector3(side * 120, 0, (rnd() - .5) * 100), new THREE.Vector3(side * reach * .45, kneeH - 950, (rnd() - .5) * 300),
+      new THREE.Vector3(side * reach * .8, kneeH - 1100 - rnd() * 150, (rnd() - .5) * 400), new THREE.Vector3(side * reach, -1050, (rnd() - .5) * 500)];
+    pivot.add(new THREE.Mesh(taper(pts, 34 - spread * 10, 6, 36), beastMat));
+    limbs.push([pivot, rnd() * 9]);
+  }
+  for (let k = 0; k < 7; k++) {   // thinner tendrils trailing beneath the body
+    const pivot = new THREE.Group(); pivot.position.set((rnd() - .5) * 260, 820, (rnd() - .5) * 120); beast.add(pivot);
+    const pts = []; let x = 0, y = 0; for (let q = 0; q < 6; q++) { pts.push(new THREE.Vector3(x, y, (rnd() - .5) * 60)); x += (rnd() - .5) * 140; y -= 90 + rnd() * 60; }
+    pivot.add(new THREE.Mesh(taper(pts, 14, 2, 30), beastMat));
+    limbs.push([pivot, rnd() * 9]);
+  }
+  const beastGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x8a1420, blending: THREE.AdditiveBlending, transparent: true, opacity: .35, depthWrite: false, fog: false }));
+  beastGlow.position.set(0, 900, 60); beastGlow.scale.set(1500, 1100, 1); beast.add(beastGlow);   // a dull red glow behind it, so it stands out against the sky
+
+  const baseSky = new THREE.Color(TRACKS.pine.sky.light.sky), flashSky = new THREE.Color(0xff5040);
+  let flashing = false;
+  TRACKS.pine.tick = t => {
+    const chase = Math.floor(t * 2.2) % 2; chaseA.material.opacity = chase ? 1 : .15; chaseB.material.opacity = chase ? .15 : 1;
+    beam.rotation.y = t * .5;
+    roofRed.material.opacity = (t % 1.4) < .7 ? 1 : .1; mastLights.forEach(s => { s.material.opacity = (t % 2) < .5 ? 1 : .08; });
+    waveTex.offset.set(t * .008, t * .012);
+    tear.children[0].material.emissive.setRGB(.16 + .1 * Math.sin(t * 2.3), .01, .02); tearGlow.material.opacity = .5 + .2 * Math.sin(t * 2.3);
+    for (let k = 0; k < ashN; k++) { ashPos[k * 3] = ashBase[k * 3] + Math.sin(t * .3 + k) * 2; ashPos[k * 3 + 1] = (ashBase[k * 3 + 1] + t * .8) % 30; ashPos[k * 3 + 2] = ashBase[k * 3 + 2] + Math.cos(t * .25 + k * 1.7) * 2; }
+    ashGeo.attributes.position.needsUpdate = true;
+    const phase = t % 7.3, strike = phase < .12 || (phase > .22 && phase < .3);   // a double flash every few seconds
+    bolts.forEach((b, n) => { b.visible = strike && n === Math.floor(t / 7.3) % 3; });
+    beast.position.set(camWorld.x + beastDir.x * 3300, -40, camWorld.z + beastDir.z * 3300);
+    limbs.forEach(([p, ph]) => { p.rotation.z = Math.sin(t * .23 + ph) * .035; p.rotation.x = Math.sin(t * .17 + ph * 1.3) * .03; });
+    beastMat.color.setHex(strike ? 0x4a0c14 : 0x14070c); beastGlow.material.opacity = strike ? .8 : .3 + .06 * Math.sin(t * .7);
+    const close = Math.hypot(camWorld.x - rcx, camWorld.z - rcz) < 800, want = strike && close;
+    if (want !== flashing) { flashing = want; hemi.color.copy(want ? flashSky : baseSky); }
+  };
+
+  startGate('#b8241c', 'PINE HOLLOW', '#0c0a10', '#ff4a3a');
+}
+
 // ---------- track registry
 const TRACKS = {
   grid: { name: 'Neon Grid', eyebrow: 'Night circuit · 3 laps · 10 cars', music: 'music/zenith.mp3',
@@ -1814,7 +2098,13 @@ const TRACKS = {
     ctrl: [[0, 0], [360, 10], [680, -50], [900, -230], [960, -520], [820, -790], [540, -900], [260, -800], [40, -900], [-260, -960], [-560, -820], [-700, -540], [-620, -260], [-420, -60], [-200, -10]],
     sky: { top: '#4a64a8', mid: '#d88a6e', hor: '#f4c494', warm: '#fff0c8', fog: [600, 3800], set: 'clouds', cloudAlpha: .4, day: true, sun: false, sunY: .3, sunAz: Math.PI / 2, bloom: 0, shadowOff: .8,
       light: { sky: 0xffd6b0, ground: 0x9a5a3a, hemi: .72, sun: 0xffd6a0, dir: .62 } },
-    envAt: [200, 10, 0], build: buildBaganWorld }
+    envAt: [200, 10, 0], build: buildBaganWorld },
+  pine: { name: 'Pine Hollow', eyebrow: 'Small town at night · 2 laps · 10 cars', laps: 2, music: 'music/stranger.mp3',
+    blurb: 'A long loop out of a small town on a winter night: down main street under the neon, past the strung-up lights of the suburbs, into the pines and past the fenced-off lab, then through a red tear in the world into the dead zone beyond, and home by the quarry lake.',
+    ctrl: [[0, 0], [580, 0], [1160, 20], [1630, -70], [1980, -350], [2100, -820], [1980, -1280], [1630, -1570], [1160, -1630], [820, -1460], [520, -1630], [120, -1860], [-350, -1810], [-760, -1570], [-1050, -1220], [-1160, -820], [-1110, -410], [-870, -120], [-470, 0]],
+    sky: { top: '#020208', mid: '#2a0c34', hor: '#7a1c30', warm: '#ff5a3c', fog: [180, 2200], set: 'night', sun: false, sunY: .45,
+      light: { sky: 0x5a6a9a, ground: 0x0a0a12, hemi: .6, sun: 0xb8c8ff, dir: .38 } },
+    envAt: [200, 8, 0], build: buildPineWorld }
 };
 let TR = null, trackId = TRACKS[store.get('track')] ? store.get('track') : 'grid';
 const bk = k => trackId === 'grid' ? k : k + ':' + trackId;   // best times are kept per track
@@ -2399,6 +2689,7 @@ function resetGrid() {
     r.crossings = 0; r.lapStart = 0; r.bestLap = null; r.finishTime = null; r.boost = .5; r.boosting = false; r.draft = false; r.flipT = 0; r.stuck = 0; r.laneCd = 0; r.stock.tomato = r.stock.screw = r.stock.spring = 0; r.weapon = 'tomato'; r.noFlip = 0; r.touch = null; r.yieldT = 0; r.swerveT = 0; r.turYaw = 0; r.fireCd = 1 + rnd() * 2; r.blind = 0; r.splatT = 0;
   });
   racers.slice(1).forEach((r, i) => { r.pace = .985 + i * .006 + rnd() * .005; r.base = MAX_V * r.pace + 2; });
+  P.base = MAX_V * P_AI_PACE + 2;   // when the AI drives the player's car (the player in the turret), it keeps up with the quicker rivals
 }
 assignPalettes(); resetGrid();
 
@@ -2476,7 +2767,7 @@ function aiThink(r) {
   if (r !== P && state !== 'menu') {
     const gap = progM(r) - progM(P);   // ease off when far ahead of the player, push when far behind
     r.topMul = (r.pace || 1) * (gap > 150 ? .97 : gap < -150 ? 1.04 : 1);
-  } else r.topMul = r.pace || 1;
+  } else r.topMul = r === P ? P_AI_PACE : r.pace || 1;
   let allowed = r.base * r.topMul * (r.blind > 0 ? .9 : 1);
   for (let k = 4; k <= 140; k += 4) { const j = (r.si + Math.round(k / SP)) % S, vm = vmax[j] * 1.2, va = Math.sqrt(vm * vm + 2 * 30 * k); if (va < allowed) allowed = va; }
   allowed = Math.min(allowed, vmax[r.si] * 1.22);
@@ -2564,6 +2855,7 @@ function updateDrafts() {
 
 // ---------- race state
 let state = 'menu', cd = 0, lastN = 0, raceT = 0, t = 0, camMode = 'chase', inVR = false, resultsShown = false;
+let vrLobby = null;   // in VR between multiplayer races: where the player stands by the start line, facing the lobby panel
 let scrapeT = 0, bumpT = 0, attractIdx = 1, attractT = 0, msgT = 0;
 
 function onCross(r, dir) {
@@ -2608,7 +2900,7 @@ function startRace() {
   assignPalettes(); resetGrid();
   racers.forEach(r => { r.ctrl = r === P ? 'local' : 'ai'; r.input = { gas: 0, brake: 0, steer: 0, boost: false }; });
   if (mp.race) mpArrange();   // multiplayer: who drives which car, its colour, name and grid slot
-  state = 'countdown'; cd = 3.2; lastN = 0; raceT = 0; resultsShown = false;
+  state = 'countdown'; cd = 3.2; lastN = 0; raceT = 0; resultsShown = false; leaveVrLobby();
   camera.position.set(P.x - Math.sin(P.th) * 30, 14, P.z - Math.cos(P.th) * 30);
   show(null); $('touch').hidden = !isTouch; document.body.classList.toggle('touch', isTouch);
   showMsg('', 0);
@@ -2813,10 +3105,10 @@ function drawBanner() {
   if (msgText) lines.push([msgText, 90, msgCls === 'warn' ? '#ff5d7a' : '#ffffff']);
   if (state === 'finished') {
     const pos = standings().indexOf(P) + 1;
-    lines = [[ord(pos).toUpperCase() + ' PLACE', 120, '#ffffff'], [fmt(P.finishTime), 70, '#ffb347'], ['A: RACE AGAIN', 50, '#2de2e6']];
+    lines = [[ord(pos).toUpperCase() + ' PLACE', 120, '#ffffff'], [fmt(P.finishTime), 70, '#ffb347'], [mp.peer ? 'A: BACK TO LOBBY' : 'A: RACE AGAIN', 50, '#2de2e6']];
   }
   x.clearRect(0, 0, w, h);
-  banner.visible = inVR && lines.length > 0;
+  banner.visible = inVR && !vrLobby && lines.length > 0;
   if (!lines.length) { banTex.needsUpdate = true; return; }
   x.textAlign = 'center'; x.textBaseline = 'middle';
   const total = lines.reduce((s, l) => s + l[1] * 1.15, 0);
@@ -2858,7 +3150,7 @@ function updateVisuals(dt) {
   if (TR.tick) TR.tick(t);
   if (!reduceMotion && TR.pulse) TR.pulse.emissiveIntensity = (.78 + .22 * Math.pow(Math.abs(Math.sin(t * Math.PI * BPM / 60)), 6));
   const inTurret = P.seat === 'gunner' && state !== 'menu';
-  const inside = !inTurret && (inVR || (camMode === 'cockpit' && state !== 'menu'));
+  const inside = !inTurret && ((inVR && !vrLobby) || (camMode === 'cockpit' && state !== 'menu'));
   const handMode = inTurret && inVR && P.ctrl === 'local';   // VR gunner: a gun in the right hand and a shield in the left replace the turret
   for (const m of P.car.crew) m.visible = !(inTurret && inVR);
   for (const r of racers) {
@@ -2880,6 +3172,12 @@ function updateCamera(dt) {
       const e = camera.matrixWorld.elements;
       vrHead0.setFromMatrixPosition(camera.matrixWorld); rig.worldToLocal(vrHead0);
       vrYaw0 = wrapA(Math.atan2(-e[8], -e[10]) - rig.rotation.y - Math.PI); vrNeedCal = false;
+    }
+    if (vrLobby) {   // standing beside the start line, facing the lobby panel
+      rig.rotation.set(0, vrLobby.th + Math.PI - vrYaw0, 0);
+      rig.position.set(vrLobby.x, 1.6, vrLobby.z).sub(tmpV.copy(vrHead0).applyEuler(rig.rotation));
+      camera.getWorldPosition(camWorld); skyGroup.position.copy(camWorld); sun.lookAt(camWorld); sunRefl.lookAt(camWorld);
+      return;
     }
     P.car.g.updateMatrixWorld();
     if (P.seat === 'gunner') vrSeat.set(0, P.car.turretY + 1.15, P.car.turretZ - .06); else { vrSeat.copy(EYE); vrSeat.y += VR_RAISE; }
@@ -2961,7 +3259,7 @@ function tick(dt) {
       if (r.ctrl === 'local') {   // the human is either driving or in the turret; whoever is not human is the AI
         const li = readLocalInput(); P.fire = li.fire; P.aim = li.steer;
         if (vrEdge.swap) swapSeats();
-        if (P.seat === 'gunner') aiThink(r); else r.input = li;
+        if (P.seat === 'gunner') aiThink(r); else { r.input = li; r.topMul = 1; }   // the AI's pace edge is gone the moment the human takes the wheel
       }
       else if (r.ctrl === 'ai') aiThink(r);
       else if (r === P && gunnerHere()) { const li = readLocalInput(); P.fire = li.fire; P.aim = li.steer; if (vrEdge.swap) swapSeats(); }   // team gunner: the car is driven on the teammate's device
@@ -2979,9 +3277,74 @@ function tick(dt) {
     }
   } else if (state === 'countdown') { /* cars wait on the grid */ }
   if (mp.race && state !== 'menu') mpTick(dt);
-  if (state === 'finished' && inVR && !mp.race) { readLocalInput(); if (vrEdge.a) startRace(); }
+  if (vrQuitCheck(dt) && inVR) {   // a quick tap of A
+    if (vrLobby) vrLobbyStart();
+    else if (state === 'finished') { if (mp.peer) { mpToLobby(); enterVrLobby(); } else startRace(); }
+  }
   scrapeT -= dt; bumpT -= dt;
   updateVisuals(dt); updateBubble(dt); updateCamera(dt); updateHUD(dt); updateAudio(dt);
+}
+// In VR, holding A (right controller) for 2 seconds leaves VR for the main menu, or the lobby in multiplayer.
+// Returns true when A was tapped and let go quickly, which the results screen uses to race again.
+let quitHold = 0, vrQuitting = false;
+function vrQuitCheck(dt) {
+  const sess = inVR && renderer.xr.getSession();
+  let held = false;
+  if (sess) for (const src of sess.inputSources) { const bt = src.handedness === 'right' && src.gamepad && src.gamepad.buttons[4]; if (bt && bt.pressed) held = true; }
+  if (!held) {
+    const tap = quitHold > 0 && quitHold < .5;
+    if (quitHold >= .4 && msgText === 'HOLD A TO QUIT') showMsg('', 0);
+    quitHold = 0; return tap;
+  }
+  if (quitHold < .4 && quitHold + dt >= .4) showMsg('HOLD A TO QUIT', 1.8);
+  quitHold += dt;
+  if (quitHold >= 2 && !vrQuitting) { vrQuitting = true; buzz('right', 1, 150); sess.end(); }
+  return false;
+}
+// ---------- the lobby in VR: a floating panel by the start line with the code, the players and how to start
+let lobbyPanel = null;
+const lobbyPanelX = document.createElement('canvas'); lobbyPanelX.width = 1024; lobbyPanelX.height = 768;
+const lobbyPanelTex = new THREE.CanvasTexture(lobbyPanelX);
+function enterVrLobby() {
+  if (!lobbyPanel) {
+    lobbyPanel = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.8), new THREE.MeshBasicMaterial({ map: lobbyPanelTex, transparent: true, depthTest: false, fog: false }));
+    lobbyPanel.renderOrder = 10; scene.add(lobbyPanel);
+  }
+  const sd = 1, x = px[0] + tz[0] * sd * (W + 8), z = pz[0] - tx[0] * sd * (W + 8), th = Math.atan2(-sd * tz[0], sd * tx[0]);   // just outside the rails, looking across the track
+  vrLobby = { x, z, th }; vrNeedCal = true; vrFrames = 0; P.fire = false;
+  lobbyPanel.position.set(x + Math.sin(th) * 2.6, 1.55, z + Math.cos(th) * 2.6); lobbyPanel.rotation.set(0, th + Math.PI, 0); lobbyPanel.visible = true;
+  banner.visible = false; drawVrLobby();
+}
+function leaveVrLobby() { vrLobby = null; if (lobbyPanel) lobbyPanel.visible = false; }
+function vrLobbyStart() {   // A on the panel: the same as the lobby's Start button, when it could be pressed
+  if ($('lobbyStartBtn').disabled) { buzz('right', .3, 60); return; }
+  buzz('right', 1, 120); $('lobbyStartBtn').click();
+}
+function drawVrLobby() {
+  const g = lobbyPanelX, x = g.getContext('2d'), w = g.width, h = g.height;
+  x.clearRect(0, 0, w, h);
+  x.fillStyle = 'rgba(11,4,32,.88)'; x.fillRect(0, 0, w, h); x.strokeStyle = '#2de2e6'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6);
+  x.textBaseline = 'middle'; x.textAlign = 'left';
+  x.font = '34px Audiowide, sans-serif'; x.fillStyle = '#b49ccf'; x.fillText('LOBBY · ' + (TRACKS[mp.track] ? TRACKS[mp.track].name.toUpperCase() : ''), 48, 58);
+  x.font = '96px Audiowide, sans-serif'; x.fillStyle = '#ffffff'; x.shadowColor = '#ff2bd6'; x.shadowBlur = 20; x.fillText(mp.code, 48, 140); x.shadowBlur = 0;
+  const byId = id => mp.players.find(p => p.id === id);
+  let y = 230;
+  for (const p of mp.players) {   // a team is one row, driver first, as on the lobby screen
+    if (p.role === 'gunner' && p.mate && byId(p.mate)) continue;
+    const mate = p.mate && byId(p.mate), crew = mate ? [p, mate] : [p], mine = crew.some(q => q.id === mp.me);
+    x.fillStyle = PALETTES[p.pal].hi; x.fillRect(48, y - 18, 36, 36);
+    x.font = '40px Audiowide, sans-serif'; x.fillStyle = mine ? '#2de2e6' : '#ffffff'; x.fillText(crew.map(q => q.name).join(' + '), 104, y, 640);
+    const tag = [mine ? 'YOU' : '', crew.every(q => q.inLobby) ? '' : 'RACING'].filter(Boolean).join(' · ');
+    x.font = '28px Audiowide, sans-serif'; x.fillStyle = '#b49ccf'; x.textAlign = 'right'; x.fillText(tag, w - 48, y); x.textAlign = 'left';
+    y += 56;
+  }
+  x.font = '28px Audiowide, sans-serif'; x.fillStyle = '#b49ccf';
+  const note = $('lobbyNote').textContent.split('.')[0] + '.';   // the first sentence only: who is still racing, or how many have joined
+  x.fillText(note, 48, h - 130, w - 96);
+  const can = !$('lobbyStartBtn').disabled;
+  x.font = '44px Audiowide, sans-serif'; x.fillStyle = can ? '#2de2e6' : '#5a4a78'; x.fillText(can ? 'A: START RACE' : 'A: START (WAITING)', 48, h - 66);
+  x.font = '28px Audiowide, sans-serif'; x.fillStyle = '#b49ccf'; x.textAlign = 'right'; x.fillText('HOLD A: LEAVE VR', w - 48, h - 66); x.textAlign = 'left';
+  lobbyPanelTex.needsUpdate = true;
 }
 let lastFrame = last;   // when the browser last gave a frame; a hidden tab gets none
 renderer.setAnimationLoop(() => {
@@ -3063,25 +3426,28 @@ document.querySelectorAll('#touch button').forEach(b => {
 });
 
 // ---------- VR
-function setVrNote(text, ok) { $('vrNote').textContent = text; $('vrBtn').disabled = !ok; }
+function setVrNote(text, ok) { $('vrNote').textContent = text; $('vrBtn').disabled = $('lobbyVrBtn').disabled = !ok; }
 if (!window.isSecureContext) setVrNote('VR needs this page served over HTTPS.', false);
 else if (!navigator.xr) setVrNote('This browser has no WebXR. Open the page in the Meta Quest Browser to race in VR.', false);
 else navigator.xr.isSessionSupported('immersive-vr').then(ok => {
   setVrNote(ok ? 'Headset ready. You race from the cockpit.' : 'No VR headset found. Open this page in the Meta Quest Browser to race in VR.', ok);
 }).catch(() => setVrNote('This page is not allowed to use VR here. Open it directly in the Meta Quest Browser.', false));
-$('vrBtn').addEventListener('click', async () => {
+async function enterVR(toLobby) {
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
     session.addEventListener('end', () => {
-      inVR = false; scene.add(camera); camera.position.set(P.x, 8, P.z); banner.visible = false;
+      inVR = false; scene.add(camera); camera.position.set(P.x, 8, P.z); banner.visible = false; leaveVrLobby();
       camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-      if (state === 'race' || state === 'countdown') pause(); else if (state === 'finished') showResults();
+      if (vrQuitting) { vrQuitting = false; quitHold = 0; showMsg('', 0); if (mp.peer) mpToLobby(); else goMenu(); }   // held A to quit, as the pause screen's button does
+      else if (state === 'race' || state === 'countdown') pause(); else if (state === 'finished') showResults();
     });
     await renderer.xr.setSession(session);
     inVR = true; vrFrames = 0; rig.add(camera); camera.position.set(0, 0, 0); camera.rotation.set(0, 0, 0);
-    startRace();
-  } catch (err) { setVrNote('VR could not start: ' + (err && err.message ? err.message : 'unknown error'), true); }
-});
+    if (toLobby) enterVrLobby(); else startRace();
+  } catch (err) { setVrNote('VR could not start: ' + (err && err.message ? err.message : 'unknown error'), true); if (toLobby) $('lobbyNote').textContent = 'VR could not start.'; }
+}
+$('vrBtn').addEventListener('click', () => enterVR(false));
+$('lobbyVrBtn').addEventListener('click', () => enterVR(true));
 
 // ---------- multiplayer: lobbies through the relay server (server/relay.mjs)
 // The browser that creates a lobby is its host: the relay gives it the lobby code, and it keeps the player list,
@@ -3457,6 +3823,7 @@ function renderLobby() {
   $('lobbyNote').textContent = mp.players.length < 2 ? 'Waiting for at least one more player. Up to 8 can join.'
     : racing.length ? 'Waiting for ' + racing.map(p => p.name).join(', ') + ' to finish the race.'
     : mp.players.length + ' of 8 players. Anyone can start the race. Join team puts you in that player\'s turret.';
+  if (vrLobby) drawVrLobby();
 }
 function showLobby() { renderLobby(); show('lobby'); }
 function mpAct(msg) {   // a team change or seat swap: the host applies it to its own player, anyone else asks the host
@@ -3478,6 +3845,7 @@ function mpToLobby() {   // a race still running carries on underneath, with thi
 }
 function mpClose() {
   const peer = mp.peer;
+  if (inVR) { leaveVrLobby(); const s = renderer.xr.getSession(); if (s) s.end(); }   // the lobby is gone: out of VR, to the menu
   Object.assign(mp, { peer: null, conn: null, host: false, race: null, players: [], code: '' }); mp.conns.clear();
   try { if (peer) peer.destroy(); } catch (e) { /* already gone */ }
   P.name = 'YOU'; racers.slice(1).forEach((r, i) => { r.name = NAMES[i]; });
