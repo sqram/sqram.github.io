@@ -329,7 +329,7 @@ const V3 = THREE.Vector3;
 const $ = id => document.getElementById(id);
 let LAPS = 3;
 const W = 12, LANES = [-9, -3, 3, 9];
-const MAX_V = 68, BOOST_V = 86, ACC = 15, BRAKE = 32, A_LAT = 22, P_AI_PACE = 1.02;
+const MAX_V = 98, BOOST_V = 108, ACC = 21, BRAKE = 40, A_LAT = 22, P_AI_PACE = 1.02;
 const isTouch = matchMedia('(pointer: coarse)').matches;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -2574,7 +2574,7 @@ const racers = [];
 for (let i = 0; i < PALETTES.length; i++) {
   racers.push({ id: i, name: i ? NAMES[i - 1] : 'YOU', car: cars[i], pal: PALETTES[i], ctrl: 'ai',
     x: 0, z: 0, th: 0, v: 0, steer: 0, boost: .5, boosting: false, draft: false, si: 0, lat: 0, crossings: 0,
-    lapStart: 0, bestLap: null, finishTime: null, laneOff: 3, base: 64, topMul: 1, laneCd: 0, stuck: 0, wantBoost: false, boostCd: 0, stock: { tomato: 0, screw: 0, spring: 0 }, weapon: 'tomato', get ammo() { return this.stock[this.weapon]; }, set ammo(v) { this.stock[this.weapon] = v; }, turYaw: 0, fireCd: 0, blind: 0, splatT: 0,
+    lapStart: 0, bestLap: null, finishTime: null, laneOff: 3, base: 64, topMul: 1, laneCd: 0, stuck: 0, wantBoost: false, boostCd: 0, stock: { tomato: 0, screw: 0, spring: 0 }, weapon: 'tomato', get ammo() { return this.stock[this.weapon]; }, set ammo(v) { this.stock[this.weapon] = v; }, turYaw: 0, fireCd: 0, blind: 0, splatT: 0, spinT: 0, spinA: 0,
     input: { gas: 0, brake: 0, steer: 0, boost: false } });
 }
 const P = racers[0];
@@ -2670,7 +2670,7 @@ function shieldBlocks(o, q) {   // true if car o's shield stops this shot; each 
   const ix = -(q.vx - Math.sin(o.th) * o.v), iy = -q.vy, iz = -(q.vz - Math.cos(o.th) * o.v), len = Math.hypot(ix, iy, iz) || 1;
   if ((f[0] * ix + f[1] * iy + f[2] * iz) / len < .55) return false;   // facing more than about 55 degrees away from where the shot comes from
   o.shield = Math.max(0, o.shield - 10);
-  if (o === P) { drawShield(); if (inVR) buzz('left', 1, 90); if (ac) voice('triangle', 320, ac.currentTime, .12, .22, 1800, sfxGain); if (P.shield <= 0) showMsg('SHIELD DOWN', 1.2); }
+  if (o === P) { drawShield(); if (inVR) buzz('left', 1, 90); if (ac) voice('triangle', 320, ac.currentTime, .12, .22, 1800, sfxGain); }
   return true;
 }
 // Desktop shield: holding the right mouse button in the turret wraps the whole car in a plasma bubble.
@@ -2706,7 +2706,6 @@ function bubbleBlock(o) {   // each block costs 10% strength, like the VR shield
   if (o !== P) return;
   drawShield();
   if (ac) voice('triangle', 320, ac.currentTime, .12, .22, 1800, sfxGain);
-  if (P.shield <= 0) showMsg('SHIELD DOWN', 1.2);
 }
 const gunnerHere = () => P.seat === 'gunner' && state === 'race' && (P.ctrl === 'local' || (mp.race && mp.race.role === 'gunner' && !mp.race.away));
 function updateBubble(dt) {
@@ -2801,26 +2800,27 @@ function buzz(hand, strength, ms) {   // VR controller vibration. Headset browse
 }
 function tomatoHit(o) {
   o.splatT = 6; o.blind = 3;   // AI drivers weave and lift for a few seconds; a human driver gets pulp across the view
+  hitSound('tomato', o);
   if (o !== P || state === 'menu') return;
   const v = viewSplats.reduce((a, b) => b.life < a.life ? b : a), sc = .38 + rnd() * .2;
   v.life = 5; v.m.visible = true; v.m.position.set((rnd() - .5) * .8, (rnd() - .4) * .36, -.6); v.m.scale.set(sc, sc, 1); v.m.rotation.z = (rnd() - .5) * .8;
-  if (ac) noise(ac.currentTime, .3, .5, 300, sfxGain);
 }
 function springHit(o) {   // thrown into a forward flip, losing some speed; immune to another flip until a second after landing
   if (o.flipT > 0 || o.noFlip > 0) return;
   o.flipT = FLIP_T; o.noFlip = FLIP_T + 1; o.v *= .78;
-  if (o === P && state !== 'menu') { showMsg('SPRUNG!', 1); if (ac) voice('square', 520, ac.currentTime, .25, .2, 2400, sfxGain); }
+  hitSound('spring', o);
 }
-function screwHit(o, q) {   // the car pulls slightly toward the side the screw came in from
+function screwHit(o, q) {   // a full spin on the spot, turning away from the side the screw came in from; 20% slower until it ends
+  if (o.spinT > 0) return;
   const side = (q.x - q.vx * .05 - o.x) * Math.cos(o.th) - (q.z - q.vz * .05 - o.z) * Math.sin(o.th);   // > 0: it came from the car's left
-  o.swerveDir = side >= 0 ? 1 : -1; o.swerveT = .5;
-  if (o === P && state !== 'menu' && ac) noise(ac.currentTime, .12, .35, 2500, sfxGain);
+  o.spinT = SPIN_T; o.spinDir = side >= 0 ? -1 : 1; o.v *= .8; o.spinV = o.v;
+  hitSound('screw', o);
 }
 function fireShot(r, dist) {
   const q = shots.find(k => !k.on); if (!q) return;
-  const W0 = WEAPONS[r.weapon], yaw = r.th + r.turYaw + (rnd() - .5) * .07, t0 = Math.max(.15, dist / W0.speed), c = r.car;
+  const W0 = WEAPONS[r.weapon], hd0 = r.th + (r.spinA || 0), yaw = hd0 + r.turYaw + (rnd() - .5) * .07, t0 = Math.max(.15, dist / W0.speed), c = r.car;   // a spinning car's turret spins with it
   q.on = true; q.owner = r; q.life = 2.5; q.type = r.weapon; q.m.geometry = shotLook[q.type][0]; q.m.material = shotLook[q.type][1]; q.m.rotation.y = yaw;
-  q.x = r.x + Math.sin(r.th) * c.turretZ + Math.sin(yaw) * 1.25; q.z = r.z + Math.cos(r.th) * c.turretZ + Math.cos(yaw) * 1.25; q.y = c.turretY + .8;
+  q.x = r.x + Math.sin(hd0) * c.turretZ + Math.sin(yaw) * 1.25; q.z = r.z + Math.cos(hd0) * c.turretZ + Math.cos(yaw) * 1.25; q.y = c.turretY + .8;
   q.vx = Math.sin(yaw) * W0.speed + Math.sin(r.th) * r.v; q.vz = Math.cos(yaw) * W0.speed + Math.cos(r.th) * r.v; q.vy = (W0.hitY - q.y) / t0 + .5 * GRAV * t0;
   q.m.position.set(q.x, q.y, q.z); q.m.visible = true;
   if (r.stock[r.weapon] <= 0) { const other = Object.keys(r.stock).find(k => r.stock[k] > 0); if (other) r.weapon = other; }
@@ -2853,7 +2853,6 @@ function updateWeapons(dt) {
   for (const r of racers) {
     if (r.blind > 0) r.blind -= dt;
     if (r.noFlip > 0) r.noFlip -= dt;
-    if (r.swerveT > 0 && r.ctrl !== 'remote') { r.swerveT -= dt; r.th += r.swerveDir * .3 * dt * clamp(Math.abs(r.v) / 30, 0, 1); }   // turning left raises the heading
     if (r.splatT > 0) r.splatT -= dt;
     r.fireCd -= dt;
     const W0 = WEAPONS[r.weapon];
@@ -2863,7 +2862,7 @@ function updateWeapons(dt) {
     if (human && P.seat === 'gunner') {
       // aim: where the head is turned in VR, A/D on a keyboard; fire: right trigger or F
       if (inVR && vrHands.right) { if (P.fire && r.fireCd <= 0 && r.ammo > 0) { r.ammo--; r.fireCd = .4; fireHand(r); } continue; }
-      if (inVR) { const e = camera.matrixWorld.elements; r.turYaw = wrapA(Math.atan2(-e[8], -e[10]) - r.th); }
+      if (inVR) { const e = camera.matrixWorld.elements; r.turYaw = wrapA(Math.atan2(-e[8], -e[10]) - r.th - (r.spinA || 0)); }
       else r.turYaw = wrapA(r.turYaw - (P.aim || 0) * 2.2 * dt);
       if (P.fire && r.fireCd <= 0 && r.ammo > 0) {
         let dist = 38;   // lob to the nearest car close to the line of aim, or a fixed distance if there is none
@@ -2905,7 +2904,7 @@ function resetGrid() {
   GRID.forEach((slot, i) => {
     const r = i === PLAYER_SLOT ? P : order[k++];
     placeRacer(r, (S - Math.round(slot[1] / SP)) % S, slot[0]);
-    r.crossings = 0; r.lapStart = 0; r.bestLap = null; r.finishTime = null; r.boost = .5; r.boosting = false; r.draft = false; r.flipT = 0; r.stuck = 0; r.laneCd = 0; r.stock.tomato = r.stock.screw = r.stock.spring = 0; r.weapon = 'tomato'; r.noFlip = 0; r.touch = null; r.yieldT = 0; r.swerveT = 0; r.turYaw = 0; r.fireCd = 1 + rnd() * 2; r.blind = 0; r.splatT = 0;
+    r.crossings = 0; r.lapStart = 0; r.bestLap = null; r.finishTime = null; r.boost = .5; r.boosting = false; r.draft = false; r.flipT = 0; r.stuck = 0; r.laneCd = 0; r.stock.tomato = r.stock.screw = r.stock.spring = 0; r.weapon = 'tomato'; r.noFlip = 0; r.touch = null; r.yieldT = 0; r.spinT = 0; r.spinA = 0; r.turYaw = 0; r.fireCd = 1 + rnd() * 2; r.blind = 0; r.splatT = 0;
   });
   racers.slice(1).forEach((r, i) => { r.pace = .985 + i * .006 + rnd() * .005; r.base = MAX_V * r.pace + 2; });
   P.base = MAX_V * P_AI_PACE + 2;   // when the AI drives the player's car (the player in the turret), it keeps up with the quicker rivals
@@ -2988,7 +2987,7 @@ function aiThink(r) {
     r.topMul = (r.pace || 1) * (gap > 150 ? .97 : gap < -150 ? 1.04 : 1);
   } else r.topMul = r === P ? P_AI_PACE : r.pace || 1;
   let allowed = r.base * r.topMul * (r.blind > 0 ? .9 : 1);
-  for (let k = 4; k <= 140; k += 4) { const j = (r.si + Math.round(k / SP)) % S, vm = vmax[j] * 1.2, va = Math.sqrt(vm * vm + 2 * 30 * k); if (va < allowed) allowed = va; }
+  for (let k = 4; k <= 240; k += 4) { const j = (r.si + Math.round(k / SP)) % S, vm = vmax[j] * 1.2, va = Math.sqrt(vm * vm + 2 * 30 * k); if (va < allowed) allowed = va; }
   allowed = Math.min(allowed, vmax[r.si] * 1.22);
   if (r.yieldT > 0) allowed *= .82;
   inp.gas = r.v < allowed ? 1 : 0;
@@ -3012,6 +3011,7 @@ function physics(r, dt) {
   if (v > cap) v -= (v - cap) * 1.2 * dt;
   v -= v * .05 * dt;
   if (!inp.gas && !inp.brake) v -= Math.sign(v) * Math.min(Math.abs(v), 3 * dt);
+  if (r.spinT > 0) v = Math.min(v, r.spinV);   // no speeding up again until the spin is over
   r.v = v;
   const av = Math.abs(v), sf = clamp(av / 10, 0, 1) * (1 - .42 * clamp(av / MAX_V, 0, 1.2));
   r.th -= r.steer * 1.7 * sf * (v < 0 ? -1 : 1) * dt;
@@ -3148,7 +3148,7 @@ function refreshBest() {
 // VR seating: wherever the player's head is when a race starts becomes the driver's seat, raised so the wheel sits low in view.
 const VR_RAISE = .45, vrHead0 = new V3(), vrSeat = new V3(), vrYawQ = new THREE.Quaternion(), UP_Y = new V3(0, 1, 0);
 let vrYaw0 = 0, vrNeedCal = true, vrFrames = 0;
-const FLIP_T = .9, FLIP_PIVOT = .7, HALF_TURN = new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), Math.PI);
+const FLIP_T = .9, FLIP_PIVOT = .7, SPIN_T = 1.1, HALF_TURN = new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), Math.PI);
 function startFlip(r) { if ((state === 'race' || state === 'countdown') && !(r.flipT > 0)) r.flipT = FLIP_T; }
 function resetPlayer() {
   if (state !== 'race') return;
@@ -3179,7 +3179,11 @@ function initAudio() {
   const o1 = ac.createOscillator(), o2 = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain();
   o1.type = 'sawtooth'; o2.type = 'square'; lp.type = 'lowpass'; lp.frequency.value = 500; g.gain.value = 0;
   o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(sfxGain); o1.start(); o2.start();
-  eng = { o1, o2, lp, g };
+  const wn = ac.createBufferSource(), wf = ac.createBiquadFilter(), wg = ac.createGain();   // rushing air while boosting
+  wn.buffer = noiseBuf; wn.loop = true; wf.type = 'bandpass'; wf.Q.value = 1.1; wf.frequency.value = 900; wg.gain.value = 0;
+  wn.connect(wf); wf.connect(wg); wg.connect(sfxGain); wn.start();
+  eng = { o1, o2, lp, g, wf, wg, wasBoost: false };
+  loadClip('sounds/fah.mp3');
   nextT = ac.currentTime + .1;
   setInterval(() => { if (!ac) return; while (nextT < ac.currentTime + .12) { if (!songEl) playStep(step++, nextT); nextT += STEP; } }, 25);
 }
@@ -3213,6 +3217,56 @@ function playStep(s, at) {
 }
 function beep(f, dur) { if (!ac) return; voice('square', f, ac.currentTime, dur || .25, .18, 3000, sfxGain); }
 function chime() { if (!ac) return; const n = ac.currentTime; voice('triangle', 1046, n, .3, .2, 6000, sfxGain); voice('triangle', 1568, n + .08, .35, .16, 6000, sfxGain); }
+// Hit sounds: loud when it is the player's car, quieter for a car nearby, silent further off.
+function hitSound(type, o) {
+  if (!ac || state === 'menu') return;
+  const d = o === P ? 0 : Math.hypot(o.x - P.x, o.z - P.z); if (d > 60) return;
+  const vol = o === P ? 1 : .45 * (1 - d / 60), n = ac.currentTime;
+  if (type === 'spring') boing(n, vol); else if (type === 'screw') { if (!playClip('sounds/fah.mp3', n, vol)) swoosh(n, vol, o.spinDir || 1); } else sploog(n, vol);
+}
+// Recorded sound clips, decoded once. playClip returns false while a clip is still loading or failed to load, so the caller can fall back to a synth sound.
+const clips = {};
+function loadClip(url) {
+  if (clips[url] || !ac) return;
+  clips[url] = 'loading';
+  fetch(encodeURI(url)).then(r => { if (!r.ok) throw r.status; return r.arrayBuffer(); })
+    .then(b => new Promise((ok, no) => ac.decodeAudioData(b, ok, no))).then(buf => { clips[url] = buf; }).catch(() => { clips[url] = 'failed'; });
+}
+function playClip(url, at, vol) {
+  const buf = clips[url]; if (!(buf instanceof AudioBuffer)) { loadClip(url); return false; }
+  const s = ac.createBufferSource(), g = ac.createGain();
+  s.buffer = buf; g.gain.value = vol; s.connect(g); g.connect(sfxGain); s.start(at);
+  return true;
+}
+function boing(at, vol) {   // a spring: the pitch leaps up, then wobbles down as the coil rings out
+  const o = ac.createOscillator(), lfo = ac.createOscillator(), depth = ac.createGain(), g = ac.createGain();
+  o.type = 'triangle'; o.frequency.setValueAtTime(150, at); o.frequency.exponentialRampToValueAtTime(520, at + .07); o.frequency.exponentialRampToValueAtTime(190, at + .75);
+  lfo.frequency.setValueAtTime(22, at); lfo.frequency.linearRampToValueAtTime(11, at + .75);
+  depth.gain.setValueAtTime(90, at); depth.gain.exponentialRampToValueAtTime(4, at + .75);
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.45 * vol, at + .01); g.gain.exponentialRampToValueAtTime(.0001, at + .8);
+  lfo.connect(depth); depth.connect(o.frequency); o.connect(g); g.connect(sfxGain);
+  o.start(at); lfo.start(at); o.stop(at + .85); lfo.stop(at + .85);
+}
+function sploog(at, vol) {   // a tomato: a wet slap of noise, closing down to a low gloop
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noiseBuf; f.type = 'lowpass'; f.Q.value = 6; f.frequency.setValueAtTime(3200, at); f.frequency.exponentialRampToValueAtTime(180, at + .3);
+  g.gain.setValueAtTime(.9 * vol, at); g.gain.exponentialRampToValueAtTime(.0001, at + .4);
+  s.connect(f); f.connect(g); g.connect(sfxGain); s.start(at); s.stop(at + .42);
+  const o = ac.createOscillator(), og = ac.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(320, at + .03); o.frequency.exponentialRampToValueAtTime(55, at + .3);
+  og.gain.setValueAtTime(0, at); og.gain.linearRampToValueAtTime(.5 * vol, at + .05); og.gain.exponentialRampToValueAtTime(.0001, at + .34);
+  o.connect(og); og.connect(sfxGain); o.start(at); o.stop(at + .36);
+}
+function swoosh(at, vol, dir) {   // a screw: air rushing past for the whole spin, swelling as the car swings broadside and panning round
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), pan = ac.createStereoPanner ? ac.createStereoPanner() : null, T = SPIN_T;
+  s.buffer = noiseBuf; s.loop = true; f.type = 'bandpass'; f.Q.value = 1.4;
+  f.frequency.setValueAtTime(350, at); f.frequency.exponentialRampToValueAtTime(2600, at + T * .5); f.frequency.exponentialRampToValueAtTime(400, at + T);
+  g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(.8 * vol, at + T * .45); g.gain.exponentialRampToValueAtTime(.0001, at + T + .1);
+  s.connect(f); f.connect(g);
+  if (pan) { pan.pan.setValueAtTime(0, at); pan.pan.linearRampToValueAtTime(.8 * dir, at + T * .25); pan.pan.linearRampToValueAtTime(-.8 * dir, at + T * .75); pan.pan.linearRampToValueAtTime(0, at + T); g.connect(pan); pan.connect(sfxGain); }
+  else g.connect(sfxGain);
+  s.start(at); s.stop(at + T + .15);
+}
 // A track may name its own music file. While that file is available it replaces the built-in synth loop;
 // if it is missing or fails to load, the synth carries on.
 let songEl = null;
@@ -3249,6 +3303,13 @@ function updateAudio(dt) {
   eng.o2.frequency.setTargetAtTime(f * .5, ac.currentTime, .05);
   eng.lp.frequency.setTargetAtTime(300 + v * 14 + (P.boosting ? 900 : 0), ac.currentTime, .08);
   eng.g.gain.setTargetAtTime(racing ? .06 + (P.boosting ? .03 : 0) : 0, ac.currentTime, .1);
+  // boost: a whoosh that surges in when it starts, then keeps rushing, its pitch drifting up and down, until it fades on release
+  const boosting = racing && P.boosting, n = ac.currentTime;
+  if (boosting && !eng.wasBoost) { eng.wg.gain.cancelScheduledValues(n); eng.wg.gain.setTargetAtTime(.75, n, .04); eng.wg.gain.setTargetAtTime(.32, n + .25, .2); eng.wf.frequency.cancelScheduledValues(n); eng.wf.frequency.setTargetAtTime(2400, n, .06); }
+  else if (!boosting && eng.wasBoost) { eng.wg.gain.cancelScheduledValues(n); eng.wg.gain.setTargetAtTime(0, n, .25); }
+  if (boosting && n > eng.boostAt + .3) eng.wf.frequency.setTargetAtTime(900 + v * 7 + Math.sin(t * 2.6) * 350, n, .15);
+  if (boosting && !eng.wasBoost) eng.boostAt = n;
+  eng.wasBoost = boosting;
   scrapeSfxT -= dt;
   if ((scrapeT > 0 || bumpT > 0) && scrapeSfxT <= 0 && racing) { noise(ac.currentTime, .12, bumpT > 0 ? .5 : .18, bumpT > 0 ? 300 : 3000, sfxGain); scrapeSfxT = .12; }
 }
@@ -3350,6 +3411,12 @@ function updateVisuals(dt) {
       const u = clamp(1 - r.flipT / FLIP_T, 0, 1), a = u * u * (3 - 2 * u) * Math.PI * 2;   // nose goes down and over
       c.body.rotation.x = a; c.body.position.set(0, FLIP_PIVOT * (1 - Math.cos(a)) + Math.sin(Math.PI * u) * 2.8, -FLIP_PIVOT * Math.sin(a));
     } else { c.body.rotation.x = 0; c.body.position.set(0, 0, 0); }
+    if (r.spinT > 0) {   // a screw hit: one full turn on the spot, eased in and out, while the car carries on along its heading
+      r.spinT -= dt;
+      const u = clamp(1 - r.spinT / SPIN_T, 0, 1);
+      r.spinA = r.spinT > 0 ? (r.spinDir || 1) * u * u * (3 - 2 * u) * Math.PI * 2 : 0;
+    } else r.spinA = 0;
+    c.body.rotation.y = r.spinA;
     c.wheels.forEach(w => w.rotation.x += r.v * dt / .36);
     c.fronts.forEach(f => f.rotation.y = -r.steer * .45);
     const braking = r.input.brake > .1 && r.v > 1;
@@ -3387,7 +3454,7 @@ function updateCamera(dt) {
     // Measure where the head was last frame inside the rig, before anything moves. The headset's own origin can be anywhere
     // (it is wherever the player last recentred), so the rig is shifted and turned to put the head on the seat, facing forward.
     vrFrames++;
-    if (vrNeedCal && vrFrames > 4 && !(P.flipT > 0)) {
+    if (vrNeedCal && vrFrames > 4 && !(P.flipT > 0) && !(P.spinT > 0)) {
       const e = camera.matrixWorld.elements;
       vrHead0.setFromMatrixPosition(camera.matrixWorld); rig.worldToLocal(vrHead0);
       vrYaw0 = wrapA(Math.atan2(-e[8], -e[10]) - rig.rotation.y - Math.PI); vrNeedCal = false;
@@ -3400,8 +3467,8 @@ function updateCamera(dt) {
     }
     P.car.g.updateMatrixWorld();
     if (P.seat === 'gunner') vrSeat.set(0, P.car.turretY + 1.15, P.car.turretZ - .06); else { vrSeat.copy(EYE); vrSeat.y += VR_RAISE; }
-    rig.rotation.set(0, P.th + Math.PI - vrYaw0, 0);
-    rig.position.copy(vrSeat); P.car.g.localToWorld(rig.position); rig.position.sub(tmpV.copy(vrHead0).applyEuler(rig.rotation));
+    rig.rotation.set(0, P.th + P.spinA + Math.PI - vrYaw0, 0);   // spun round with the car when a screw hits
+    rig.position.copy(vrSeat); (P.spinA ? P.car.body : P.car.g).localToWorld(rig.position); rig.position.sub(tmpV.copy(vrHead0).applyEuler(rig.rotation));
     if (P.flipT > 0) {
       rig.position.copy(vrSeat); P.car.body.localToWorld(rig.position); P.car.body.getWorldQuaternion(rig.quaternion);
       rig.quaternion.multiply(HALF_TURN).multiply(vrYawQ.setFromAxisAngle(UP_Y, -vrYaw0)); rig.position.sub(tmpV.copy(vrHead0).applyQuaternion(rig.quaternion));
@@ -3414,13 +3481,14 @@ function updateCamera(dt) {
     camera.position.lerp(tmpV, 1 - Math.exp(-3 * dt));
     camera.lookAt(r.x + Math.sin(r.th) * 4, 2.6, r.z + Math.cos(r.th) * 4);
   } else if (P.seat === 'gunner') {   // over the gunner's shoulder, looking along the barrel
-    const c = P.car, aim = P.th + P.turYaw, bx = P.x + Math.sin(P.th) * c.turretZ, bz = P.z + Math.cos(P.th) * c.turretZ;
+    const c = P.car, hd0 = P.th + P.spinA, aim = hd0 + P.turYaw, bx = P.x + Math.sin(hd0) * c.turretZ, bz = P.z + Math.cos(hd0) * c.turretZ;
     camera.position.set(bx - Math.sin(aim) * 2.4, c.turretY + 2.1, bz - Math.cos(aim) * 2.4);
     camera.lookAt(bx + Math.sin(aim) * 20, 1, bz + Math.cos(aim) * 20);
   } else if (camMode === 'cockpit') {
     P.car.g.updateMatrixWorld();
-    camera.position.copy(EYE); P.car.g.localToWorld(camera.position);
-    camera.lookAt(camera.position.x + Math.sin(P.th) * 10, .9, camera.position.z + Math.cos(P.th) * 10);
+    camera.position.copy(EYE); (P.spinA ? P.car.body : P.car.g).localToWorld(camera.position);
+    const hd0 = P.th + P.spinA;
+    camera.lookAt(camera.position.x + Math.sin(hd0) * 10, .9, camera.position.z + Math.cos(hd0) * 10);
     if (P.flipT > 0) { camera.position.copy(EYE); P.car.body.localToWorld(camera.position); P.car.body.getWorldQuaternion(camera.quaternion); camera.quaternion.multiply(HALF_TURN); }
   } else {
     const fx = Math.sin(P.th), fz = Math.cos(P.th);
@@ -3889,7 +3957,7 @@ function mpArrange() {
 const r2 = v => Math.round(v * 100) / 100;
 function netPack(r) {
   return [r.g, r2(r.x), r2(r.z), Math.round(r.th * 1000) / 1000, Math.round(r.v * 10) / 10, r2(r.steer), (r.boosting ? 1 : 0) | (r.input.brake > .1 ? 2 : 0) | (r.bubble ? 4 : 0),
-    r2(Math.max(0, r.flipT || 0)), r.crossings, r.finishTime == null ? -1 : r2(r.finishTime), r.bestLap == null ? -1 : r2(r.bestLap), Math.round(r.turYaw * 1000) / 1000, Math.round(r.shield || 0), r2(r.boost), r2(r.lapStart)];
+    r2(Math.max(0, r.flipT || 0)), r.crossings, r.finishTime == null ? -1 : r2(r.finishTime), r.bestLap == null ? -1 : r2(r.bestLap), Math.round(r.turYaw * 1000) / 1000, Math.round(r.shield || 0), r2(r.boost), r2(r.lapStart), r2(Math.max(0, r.spinT || 0)) * (r.spinDir || 1)];
 }
 function netApply(a) {
   if (!Array.isArray(a) || a.length < 15 || !a.every(v => typeof v === 'number' && isFinite(v))) return;
@@ -3901,6 +3969,7 @@ function netApply(a) {
   if (jump) { r.x = a[1]; r.z = a[2]; r.th = a[3]; r.si = nearest(r.x, r.z, r.si); }
   r.steer = a[5]; r.boosting = !!(a[6] & 1); r.input = { gas: 0, brake: a[6] & 2 ? 1 : 0, steer: a[5], boost: r.boosting };
   if (a[7] > 0 && !(r.flipT > 0)) r.flipT = a[7];
+  if (a[15] && !(r.spinT > 0)) { r.spinT = Math.min(SPIN_T, Math.abs(a[15])); r.spinDir = Math.sign(a[15]); }   // signed: which way it spins
   r.crossings = a[8] | 0; r.finishTime = a[9] < 0 ? null : a[9]; r.bestLap = a[10] < 0 ? null : a[10];
   if (!weaponHere(r)) r.turYaw = a[11];
   if (r.shield !== a[12]) { r.shield = clamp(a[12], 0, 100); if (r === P) drawShield(); }
@@ -3957,6 +4026,7 @@ function netEvent(d) {   // a shot fired, a hit or block, or a box taken, on ano
     const q = shots.find(k => k.on && k.id === String(d.id)); if (q) { q.on = false; q.m.visible = false; }
     if (d.k === 'block') r.bubFlash = 1;
     else if (d.k === 'tomato' && r === P) tomatoHit(P);   // the team gunner gets the pulp across the view too
+    else if (WEAPONS[d.k]) hitSound(d.k, r);
   } else if (d.t === 'pick') {
     const pk = TR.pickups[d.i | 0]; if (pk) collect(pk, r);
   }
