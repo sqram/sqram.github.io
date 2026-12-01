@@ -130,14 +130,15 @@
   .field input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
   #joinCode { text-transform: uppercase; letter-spacing: .4em; font-size: 1.4rem; max-width: 11rem; }
   .code { font-family: var(--hud); font-size: clamp(2.2rem, 9vw, 3.4rem); letter-spacing: .3em; color: #fff; text-shadow: 0 0 16px var(--cyan); }
-  #lobbyList { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  #lobbyList li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--rule); background: var(--panel); font-family: var(--hud); font-size: .9rem; color: var(--ink); }
+  #lobbyList, #browseList { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  #lobbyList li, #browseList li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--rule); background: var(--panel); font-family: var(--hud); font-size: .9rem; color: var(--ink); }
   #lobbyList li.me { border-color: var(--cyan); background: linear-gradient(rgba(45, 226, 230, .12), rgba(45, 226, 230, .12)), var(--panel); }
-  #lobbyList li i { width: 12px; height: 12px; border-radius: 2px; flex: none; }
-  #lobbyList li span { margin-left: auto; font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-align: right; }
+  #lobbyList li i, #browseList li i { width: 12px; height: 12px; border-radius: 2px; flex: none; }
+  #lobbyList li span, #browseList li span { margin-left: auto; font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-align: right; }
   #lobbyList li.team { border-color: var(--magenta); }
   .linkbtn { border: 0; background: none; padding: 2px 0 2px 8px; font-family: var(--hud); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
   .linkbtn:hover { color: #fff; }
+  .linkbtn:disabled { color: var(--muted); text-decoration: none; cursor: default; }
   .err { color: #ff8a9a; }
 </style>
 
@@ -191,6 +192,7 @@
       <button class="btn" id="vrBtn" type="button" disabled>Enter VR</button>
       <button class="btn" id="createBtn" type="button">Create lobby</button>
       <button class="btn" id="joinBtn" type="button">Join lobby</button>
+      <button class="btn" id="browseBtn" type="button">Browse lobbies</button>
     </div>
     <p class="note err" id="mpNote" role="status"></p>
     <p class="note" id="vrNote">Checking for a VR headset…</p>
@@ -238,6 +240,18 @@
       <button class="btn" id="quitBtn" type="button">Main menu</button>
     </div>
     <p class="note" id="musicNote">Press M to turn the music off.</p>
+  </div>
+</div>
+
+<div id="browse" class="screen" hidden>
+  <div class="card">
+    <div class="eyebrow">Multiplayer</div>
+    <h2>Open lobbies</h2>
+    <ul id="browseList"></ul>
+    <p class="note" id="browseNote" role="status">Looking for lobbies…</p>
+    <div class="row">
+      <button class="btn" id="browseBackBtn" type="button">Back</button>
+    </div>
   </div>
 </div>
 
@@ -2059,6 +2073,205 @@ function buildPineWorld() {
   startGate('#b8241c', 'PINE HOLLOW', '#0c0a10', '#ff4a3a');
 }
 
+// ===== Saturn scenery: no road; the race runs anywhere across the bright B ring, all the way round the planet, bounded by
+// the ring's own edges (TRACKS.saturn.ringEdges). Saturn fills one side of the sky, banded and rimmed with light, its
+// shadow falling across the rings; icy boulders lie in the rings beyond the edges; the Sun is a small hard light far off;
+// six moons circle slowly against a deep star field with the Milky Way across it.
+function buildSaturnWorld() {
+  const scene = world;
+  const trackDist = (x, z) => { let d2 = Infinity; for (let i = 0; i < S; i += 5) { const dx = px[i] - x, dz = pz[i] - z, d = dx * dx + dz * dz; if (d < d2) d2 = d; } return Math.sqrt(d2); };
+  const o = new THREE.Object3D(), c = new THREE.Color();
+  const PR = 700, R_IN = 860, R_OUT = 2150, [B_IN, B_OUT] = TRACKS.saturn.ringEdges;   // the planet, the whole ring system, and the B ring raced on
+
+  // ---- the rings: a flat disc banded by distance from the planet, see-through in the gaps
+  const ringDensity = r => {
+    if (r < 1050) return .25 + .1 * Math.sin(r * .2);                       // C ring: faint
+    if (r < 1560) return .82 + .12 * Math.sin(r * .09) + .06 * Math.sin(r * .5);   // B ring: bright and dense
+    if (r < 1630) return .05;                                                 // the Cassini division
+    if (r < 1990) return (Math.abs(r - 1900) < 10 ? .08 : .6 + .1 * Math.sin(r * .12));   // A ring, with the Encke gap
+    return Math.abs(r - 2080) < 12 ? .55 : .03;                               // the thin F ring
+  };
+  const ringTex = canvasTex(2048, 4, (g, w, h) => {
+    const img = g.createImageData(w, h);
+    for (let x = 0; x < w; x++) {
+      const r = R_IN + x / w * (R_OUT - R_IN), d = clamp(ringDensity(r) + (rnd() - .5) * .08, 0, 1), warm = .5 + .5 * Math.sin(r * .013);
+      for (let y = 0; y < h; y++) { const k = (y * w + x) * 4; img.data[k] = 205 + 40 * warm; img.data[k + 1] = 190 + 30 * warm; img.data[k + 2] = 160 + 20 * warm; img.data[k + 3] = d * 255; }
+    }
+    g.putImageData(img, 0, 0);
+  });
+  (() => {
+    const g = new THREE.RingGeometry(R_IN, R_OUT, 360, 6), p = g.attributes.position, uv = g.attributes.uv;
+    for (let v = 0; v < p.count; v++) uv.setXY(v, (Math.hypot(p.getX(v), p.getY(v)) - R_IN) / (R_OUT - R_IN), .5);   // across the texture = out from the planet
+    g.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: ringTex, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    ring.position.y = -.6; scene.add(ring);
+  })();
+  // Saturn's shadow across the rings, on the side away from the Sun; it darkens the road too. It is a second ring painted
+  // with the shadow's strip, so it only ever covers the rings, and sits a little above the road rather than using a depth offset.
+  (() => {
+    const d = new THREE.Vector3(-SUN_DIR.x, 0, -SUN_DIR.z).normalize(), N = 1024, sc = N / (2 * R_OUT);
+    const shTex = canvasTex(N, N, (g, w, h) => {
+      g.translate(w / 2, h / 2); g.rotate(Math.atan2(d.z, d.x)); g.fillStyle = 'rgba(0,0,0,.62)';
+      g.fillRect(0, -PR * sc, R_OUT * sc * 1.1, PR * 2 * sc);   // a band as wide as the planet, running away from the Sun
+    });
+    const g = new THREE.RingGeometry(R_IN, R_OUT, 360, 6), p = g.attributes.position, uv = g.attributes.uv;
+    for (let v = 0; v < p.count; v++) uv.setXY(v, (p.getX(v) + R_OUT) / (2 * R_OUT), (p.getY(v) + R_OUT) / (2 * R_OUT));
+    g.rotateX(-Math.PI / 2);   // ring x stays world x; ring y becomes world -z, which the texture's flip-y matches
+    const sh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    sh.position.y = .08; scene.add(sh);
+  })();
+
+  // ---- the planet: pale gold bands, a faint storm or two, a soft glow at the rim
+  const bandTex = canvasTex(1024, 512, (g, w, h) => {
+    for (let y = 0; y < h; y++) {
+      const lat = y / h * 2 - 1, b = Math.sin(lat * 23) * .5 + Math.sin(lat * 61 + 1) * .25 + Math.sin(lat * 7) * .25, polar = Math.pow(Math.abs(lat), 6);
+      const r = 220 + 22 * b - 70 * polar, gg = 196 + 20 * b - 60 * polar, bl = 140 + 16 * b - 10 * polar;
+      g.fillStyle = `rgb(${r | 0},${gg | 0},${bl | 0})`; g.fillRect(0, y, w, 1);
+    }
+    for (let k = 0; k < 900; k++) { const y = h * (.2 + rnd() * .6); g.fillStyle = `rgba(${rnd() < .5 ? '255,240,210' : '150,120,80'},${rnd() * .12})`; g.fillRect(rnd() * w, y, 30 + rnd() * 160, 1 + rnd() * 2); }   // streaks along the bands
+    g.fillStyle = 'rgba(255,245,225,.35)'; g.beginPath(); g.ellipse(w * .62, h * .36, 26, 9, 0, 0, 7); g.fill();   // a pale storm
+  });
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(PR, 96, 64), new THREE.MeshLambertMaterial({ map: bandTex }));
+  scene.add(planet);
+  const rim = new THREE.Mesh(new THREE.SphereGeometry(PR * 1.025, 64, 48), new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: .14, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+  scene.add(rim);
+
+  // ---- ring rocks: icy chunks scattered across the rings either side of the road, a few big boulders among them
+  const rocks = [];
+  for (let k = 0; k < 9000 && rocks.length < 2600; k++) {
+    const a = rnd() * Math.PI * 2, r = R_IN + 40 + rnd() * (R_OUT - R_IN - 80), x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (ringDensity(r) < .3) continue;
+    const big = rnd() < .012, s = big ? 8 + rnd() * 16 : .4 + rnd() * rnd() * 4;
+    if (r > B_IN - 4 - s && r < B_OUT + 4 + s) continue;   // nothing to drive through on the raced band
+    rocks.push([x, z, s]);
+  }
+  const rockMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), rocks.length);
+  const ice = [0xe8e4dc, 0xd8d0c0, 0xc8bca4, 0xf2f0ea, 0xb0a48c];
+  rocks.forEach(([x, z, s], k) => {
+    o.position.set(x, (rnd() - .5) * s * 1.2 + (rnd() < .15 ? (rnd() - .4) * 14 : 0), z); o.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6); o.scale.set(s * (.7 + rnd() * .6), s * (.6 + rnd() * .5), s * (.7 + rnd() * .6)); o.updateMatrix();
+    rockMesh.setMatrixAt(k, o.matrix); rockMesh.setColorAt(k, c.set(ice[k % ice.length]));
+  });
+  scene.add(rockMesh);
+  // on the raced band: a fine icy grain over the ring, and flat ice chips lying on it, so speed can be felt
+  const grainTex = canvasTex(256, 256, (g, w, h) => { for (let k = 0; k < 2600; k++) { g.fillStyle = `rgba(${rnd() < .5 ? '255,255,255' : '60,50,40'},${rnd() * .5})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2); } });
+  grainTex.wrapS = grainTex.wrapT = THREE.RepeatWrapping;
+  (() => {
+    const g = new THREE.RingGeometry(B_IN, B_OUT, 360, 8), p = g.attributes.position, uv = g.attributes.uv;
+    for (let v = 0; v < p.count; v++) uv.setXY(v, p.getX(v) / 14, p.getY(v) / 14);
+    g.rotateX(-Math.PI / 2);
+    const grain = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: grainTex, transparent: true, depthWrite: false, opacity: .9 }));
+    grain.position.y = -.5; scene.add(grain);
+    // faint glowing lines along both edges, so the limits can be seen from the cockpit
+    [B_IN, B_OUT].forEach(r => { const e = new THREE.Mesh(new THREE.RingGeometry(r - .8, r + .8, 720, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x8fdcff, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false })); e.position.y = .1; scene.add(e); });
+  })();
+  const chips = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), 3000);
+  for (let k = 0; k < 3000; k++) {
+    const a = rnd() * Math.PI * 2, r = B_IN + 6 + rnd() * (B_OUT - B_IN - 12), s = .15 + rnd() * .35;
+    o.position.set(Math.cos(a) * r, -.35, Math.sin(a) * r); o.rotation.set(0, rnd() * 6, 0); o.scale.set(s * 1.6, s * .25, s); o.updateMatrix();
+    chips.setMatrixAt(k, o.matrix); chips.setColorAt(k, c.set(ice[k % ice.length]));
+  }
+  scene.add(chips);
+
+  // ---- the moons, circling slowly at different heights above and below the ring plane
+  const moonTex = (base, draw) => canvasTex(512, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let k = 0; k < 500; k++) { g.fillStyle = `rgba(0,0,0,${rnd() * .12})`; g.beginPath(); g.arc(rnd() * w, rnd() * h, 2 + rnd() * 10, 0, 7); g.fill(); } if (draw) draw(g, w, h); });
+  const moons = [
+    ['Titan', 175, 3000, 420, .010, moonTex('#d89a4a', (g, w, h) => { g.fillStyle = 'rgba(240,170,80,.6)'; g.fillRect(0, 0, w, h); })],   // thick orange haze hides its surface
+    ['Rhea', 85, 2650, -260, .016, moonTex('#b8b4ac')],
+    ['Dione', 70, 2450, 180, .019, moonTex('#c8c4bc')],
+    ['Enceladus', 52, 2300, 90, .024, moonTex('#f4f6fa', (g, w, h) => { g.strokeStyle = 'rgba(120,170,220,.5)'; g.lineWidth = 3; for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(w * (.3 + k * .06), h * .75); g.lineTo(w * (.36 + k * .06), h * .95); g.stroke(); } })],   // the blue "tiger stripes" in the south
+    ['Mimas', 48, 2380, -140, .027, moonTex('#a8a49c', (g, w, h) => { g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(w * .3, h * .5, 42, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,.15)'; g.beginPath(); g.arc(w * .3, h * .5, 10, 0, 7); g.fill(); })],   // one huge crater
+    ['Iapetus', 80, 2900, 520, .008, moonTex('#e8e2d4', (g, w, h) => { g.fillStyle = '#2a221c'; g.fillRect(0, 0, w / 2, h); })],   // one side dark, one side bright
+  ].map(([name, r, dist, y, speed, tex], k) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 40, 28), new THREE.MeshLambertMaterial({ map: tex }));
+    m.userData = { dist, y, speed, a0: k * 1.05 + .4 }; scene.add(m); return m;
+  });
+
+  // ---- deep space: stars all round, thickest along the band of the Milky Way, and the distant Sun
+  const sky = new THREE.Group(); scene.add(sky);
+  (() => {
+    const pos = [], col = [], tint = [[1, 1, 1], [1, .9, .75], [.75, .85, 1], [1, .75, .7]], band = new THREE.Vector3(.3, .9, .3).normalize(), v = new THREE.Vector3();
+    for (let k = 0; k < 7000; k++) {
+      v.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize();
+      if (k > 3500 && Math.abs(v.dot(band)) > .12 + rnd() * .1) continue;   // the second half crowds into the Milky Way
+      v.multiplyScalar(4300); pos.push(v.x, v.y, v.z);
+      const tn = tint[Math.floor(rnd() * rnd() * 4)], b = .45 + rnd() * .55; col.push(tn[0] * b, tn[1] * b, tn[2] * b);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.8, sizeAttenuation: false, vertexColors: true, fog: false, depthWrite: false }));
+    stars.renderOrder = -2; sky.add(stars);
+  })();
+  const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4dc, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+  sunGlow.scale.set(520, 520, 1); sunGlow.position.copy(SUN_DIR).multiplyScalar(4200); sky.add(sunGlow);
+  const sunCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+  sunCore.scale.set(110, 110, 1); sunCore.position.copy(sunGlow.position); sky.add(sunCore);
+
+  // ---- aurora: long curtains across the sky of flowing, self-warping plasma light, green low down through teal to violet
+  // and rose; the folds ripple and drift slowly. Added light, so stars show through; Saturn hides them where it is in front.
+  const auroraTime = { value: 0 };
+  const auroraMat = new THREE.ShaderMaterial({
+    uniforms: { time: auroraTime }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    vertexShader: `attribute float u; attribute float seed; attribute vec3 outward; uniform float time; varying float vU; varying float vV; varying float vSeed;
+      void main(){ vU = u; vV = uv.y; vSeed = seed;
+        float fold = sin(u * 9.0 + time * .11 + seed) * 90.0 + sin(u * 23.0 - time * .17 + seed * 2.0) * 35.0 + sin(u * 51.0 + time * .23) * 12.0;   // slow ripples along the curtain
+        vec3 p = position + outward * fold * (0.6 + 0.4 * uv.y);
+        p.y += (sin(u * 13.0 + time * .09 + seed) * 110.0 + sin(u * 31.0 - time * .14 + seed * 1.7) * 40.0) * (1.0 - uv.y * .4);   // the lower edge folds and waves
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: `uniform float time; varying float vU; varying float vV; varying float vSeed;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int k = 0; k < 4; k++) { s += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
+      void main(){
+        // flowing plasma: noise that warps itself as it drifts along the curtain, so the light swirls and billows
+        vec2 p = vec2(vU * 16.0 + vSeed * 7.0, vV * 2.2);
+        vec2 q = vec2(fbm(p + vec2(time * .05, 0.0)), fbm(p + vec2(5.2, 1.3) - vec2(0.0, time * .04)));
+        vec2 r = vec2(fbm(p + 3.0 * q + vec2(1.7, 9.2) + time * .03), fbm(p + 3.0 * q + vec2(8.3, 2.8) - time * .025));
+        float plasma = fbm(p + 3.5 * r);
+        float glow = smoothstep(0.25, 0.85, plasma);
+        float rays = 0.9 + 0.1 * sin(vU * 300.0 + plasma * 6.0);                                   // only a faint hint of rays left
+        float ends = smoothstep(0.0, 0.18, vU) * smoothstep(1.0, 0.82, vU);
+        float bottom = smoothstep(0.0, 0.14, vV), body = exp(-vV * 1.8) + 0.5 * smoothstep(0.3, 0.6, vV) * (1.0 - smoothstep(0.6, 1.0, vV));
+        vec3 green = vec3(0.2, 1.0, 0.5), teal = vec3(0.1, 0.7, 0.9), violet = vec3(0.7, 0.3, 0.95), rose = vec3(0.95, 0.35, 0.6);
+        float h = clamp(vV * 1.1 + (r.x - 0.5) * 0.6, 0.0, 1.0);                                  // the flow shifts the colours, not just height
+        vec3 col = mix(green, teal, smoothstep(0.1, 0.45, h)); col = mix(col, violet, smoothstep(0.45, 0.8, h)); col = mix(col, rose, smoothstep(0.8, 1.0, h) * 0.6);
+        float a = bottom * body * ends * rays * (0.25 + 0.95 * glow) * 0.8;
+        gl_FragColor = vec4(col * a, a); }`
+  });
+  [[2800, 350, 1900, -1.4, 2.6, 0], [2200, 700, 2600, 1.6, 2.2, 1.7], [3000, 300, 1500, 3.6, 2.4, 3.1], [2600, 450, 2000, 5.3, 1.8, 4.6]].forEach(([rad, y0, y1, a0, span, seed]) => {   // four curtains, together all the way round the sky
+    const N = 220, pos = [], uvs = [], us = [], seeds = [], outs = [], idx = [];   // a ribbon round the viewer: an arc of the sky from y0 up to y1
+    for (let k = 0; k <= N; k++) {
+      const u = k / N, a = a0 + u * span, ox = Math.cos(a), oz = Math.sin(a);
+      [y0, y1].forEach((y, j) => { pos.push(ox * rad, y, oz * rad); uvs.push(u, j); us.push(u); seeds.push(seed); outs.push(ox, 0, oz); });
+      if (k < N) { const q = k * 2; idx.push(q, q + 1, q + 2, q + 2, q + 1, q + 3); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute('u', new THREE.Float32BufferAttribute(us, 1)); g.setAttribute('seed', new THREE.Float32BufferAttribute(seeds, 1)); g.setAttribute('outward', new THREE.Float32BufferAttribute(outs, 3)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, auroraMat); m.frustumCulled = false; m.renderOrder = -1; sky.add(m);
+  });
+
+  TRACKS.saturn.tick = t => {
+    auroraTime.value = t;
+    sky.position.copy(camWorld);   // stars, aurora and Sun stay at sky distance, like the sky itself
+    for (const m of moons) { const { dist, y, speed, a0 } = m.userData, a = a0 + t * speed; m.position.set(Math.cos(a) * dist, y, Math.sin(a) * dist); m.rotation.y = -a; }
+  };
+
+  // the finish line runs right across the band; the banner floats over the racing line with nothing to drive into
+  (() => {
+    const a = Math.atan2(pz[0], px[0]), g = new THREE.Group(); g.rotation.y = -a; scene.add(g);   // local +x points out from the planet
+    const checker = canvasTex(256, 32, (x) => { for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { x.fillStyle = (i + j) % 2 ? '#ffffff' : '#1b2a4a'; x.fillRect(i * 16, j * 16, 16, 16); } });
+    checker.wrapS = THREE.RepeatWrapping; checker.repeat.set((B_OUT - B_IN) / 24, 1);
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(B_OUT - B_IN, 3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: checker }));
+    line.position.set((B_IN + B_OUT) / 2, .12, 0); g.add(line);
+    const banner = canvasTex(1024, 128, (x, w, h) => {
+      x.fillStyle = '#05060f'; x.fillRect(0, 0, w, h); x.strokeStyle = '#5ad8ff'; x.lineWidth = 8; x.strokeRect(4, 4, w - 8, h - 8);
+      x.font = '76px Monoton, Audiowide, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#9fe8ff'; x.fillText('SATURN', w / 2, h / 2 + 4);
+    });
+    [0, Math.PI].forEach(r => { const b = new THREE.Mesh(new THREE.PlaneGeometry(24, 3), new THREE.MeshBasicMaterial({ map: banner })); b.position.set(Math.hypot(px[0], pz[0]), 13, r ? -.3 : .3); b.rotation.y = r ? 0 : Math.PI; g.add(b); });
+    [B_IN, B_OUT].forEach(r => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x5ad8ff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); s.position.set(r, 6, 0); s.scale.set(10, 30, 1); g.add(s); });   // light pillars at the two ends of the line
+  })();
+}
+
 // ---------- track registry
 const TRACKS = {
   grid: { name: 'Neon Grid', eyebrow: 'Night circuit · 3 laps · 10 cars', music: 'music/zenith.mp3',
@@ -2104,7 +2317,13 @@ const TRACKS = {
     ctrl: [[0, 0], [580, 0], [1160, 20], [1630, -70], [1980, -350], [2100, -820], [1980, -1280], [1630, -1570], [1160, -1630], [820, -1460], [520, -1630], [120, -1860], [-350, -1810], [-760, -1570], [-1050, -1220], [-1160, -820], [-1110, -410], [-870, -120], [-470, 0]],
     sky: { top: '#020208', mid: '#2a0c34', hor: '#7a1c30', warm: '#ff5a3c', fog: [180, 2200], set: 'night', sun: false, sunY: .45,
       light: { sky: 0x5a6a9a, ground: 0x0a0a12, hemi: .6, sun: 0xb8c8ff, dir: .38 } },
-    envAt: [200, 8, 0], build: buildPineWorld }
+    envAt: [200, 8, 0], build: buildPineWorld },
+  saturn: { name: 'Saturn Rings', eyebrow: 'Open ring · 2 laps · 10 cars', laps: 2, ringEdges: [1050, 1560], noPosts: true,
+    blurb: 'No road: race anywhere across the bright main ring of Saturn, all the way round the planet, from its inner edge out to the dark Cassini gap. Through the planet\'s shadow and back into the sunlight, with six moons wheeling slowly overhead.',
+    ctrl: [[1090, 0], [1007, -417], [771, -771], [417, -1007], [0, -1090], [-417, -1007], [-771, -771], [-1007, -417], [-1090, 0], [-1007, 417], [-771, 771], [-417, 1007], [0, 1090], [417, 1007], [771, 771], [1007, 417]],
+    sky: { top: '#000004', mid: '#01010a', hor: '#04040e', warm: '#000000', fog: [6000, 14000], set: null, sun: false, sunY: .28, sunAz: Math.PI * .3,
+      light: { sky: 0x3a4060, ground: 0x08080e, hemi: .38, sun: 0xfff2dc, dir: 1.05 } },
+    envAt: [1090, 8, 0], build: buildSaturnWorld }
 };
 let TR = null, trackId = TRACKS[store.get('track')] ? store.get('track') : 'grid';
 const bk = k => trackId === 'grid' ? k : k + ':' + trackId;   // best times are kept per track
@@ -2132,7 +2351,7 @@ function selectTrack(id) {
   document.body.classList.toggle('day', !!sk.day);
   sunY = sk.sunY || .16; sunAz = sk.sunAz == null ? Math.PI / 2 : sk.sunAz; placeSun(); sun.visible = sunHalo.visible = sk.sun !== false;
   moonParts.forEach((m, i) => { m.position.copy(SUN_DIR).multiplyScalar(3400 + i * 60); m.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(new V3(), m.position, new V3(0, 1, 0))); });   // face the middle of the sky dome, once
-  if (!TR.world) { world = TR.world = new THREE.Group(); scene.add(world); TR.build(); buildPosts(); }
+  if (!TR.world) { world = TR.world = new THREE.Group(); scene.add(world); TR.build(); if (!TR.noPosts) buildPosts(); }
   world = TR.world; world.visible = true;
   if (!TR.env) TR.env = captureEnv(new V3(TR.envAt[0], TR.envAt[1], TR.envAt[2]));
   scene.environment = TR.env;
@@ -2803,10 +3022,10 @@ function physics(r, dt) {
   r.si = nearest(r.x, r.z, r.si);
   const i = r.si, rx = -tz[i], rz = tx[i];
   r.lat = (r.x - px[i]) * rx + (r.z - pz[i]) * rz;
-  const lim = W - 1.15;
-  if (Math.abs(r.lat) > lim) {
-    const over = r.lat - Math.sign(r.lat) * lim;
-    r.x -= rx * over; r.z -= rz * over; r.lat -= over;
+  const lim = W - 1.15, ring = TR.ringEdges, rr = ring && Math.hypot(r.x, r.z);   // ring: inner and outer radius round the origin, in place of the road's edges
+  if (ring ? rr < ring[0] + 1.15 || rr > ring[1] - 1.15 : Math.abs(r.lat) > lim) {
+    if (ring) { const k = clamp(rr, ring[0] + 1.15, ring[1] - 1.15) / rr; r.x *= k; r.z *= k; r.lat = (r.x - px[i]) * rx + (r.z - pz[i]) * rz; }
+    else { const over = r.lat - Math.sign(r.lat) * lim; r.x -= rx * over; r.z -= rz * over; r.lat -= over; }
     const along = wrapA(r.th - hd[i]);
     r.th -= (Math.abs(along) < Math.PI / 2 ? along : wrapA(along - Math.PI)) * .25;
     r.v *= Math.pow(.985, dt * 60);
@@ -2894,7 +3113,7 @@ function standings() {
   });
 }
 
-function show(id) { ['menu', 'pause', 'results', 'join', 'nameScr', 'lobby'].forEach(s => $(s).hidden = s !== id); $('hud').hidden = ['menu', 'join', 'nameScr', 'lobby'].includes(id); }
+function show(id) { ['menu', 'pause', 'results', 'join', 'nameScr', 'lobby', 'browse'].forEach(s => $(s).hidden = s !== id); $('hud').hidden = ['menu', 'join', 'nameScr', 'lobby', 'browse'].includes(id); if (id === 'browse') refreshBrowse(); }
 function startRace() {
   initAudio(); syncSong(true); vrNeedCal = true;
   assignPalettes(); resetGrid();
@@ -3497,9 +3716,10 @@ async function mpCreate(name) {
   const { ws, m } = await relayOpen({ op: 'create' });
   if (m.op !== 'created') { ws.close(); throw new Error(netError('server-error')); }
   hostSetup(ws, m.code, m.id, name);
+  lobbyChanged();   // lists the new lobby on the Browse screen straight away
 }
 function hostSetup(ws, code, id, name) {
-  Object.assign(mp, { peer: relayPeer(ws, id), host: true, code, me: id, conn: null, track: trackId, race: null, players: [{ id, name, pal: playerPal, inLobby: true, mate: null, role: null }] });
+  Object.assign(mp, { ws, peer: relayPeer(ws, id), host: true, code, me: id, conn: null, track: trackId, race: null, players: [{ id, name, pal: playerPal, inLobby: true, mate: null, role: null }] });
   mp.conns.clear();
   relayMsgs(ws, m => {
     if (m.op === 'conn') {
@@ -3569,6 +3789,10 @@ function hostDrop(id) {
 }
 const sendAll = msg => { for (const c of mp.conns.values()) if (c.open) c.send(msg); };
 function lobbyChanged() {
+  if (mp.host && mp.ws && mp.ws.readyState === 1) {   // what the Browse screen shows for this lobby
+    const me = mp.players.find(p => p.id === mp.me);
+    mp.ws.send(JSON.stringify({ op: 'meta', name: me ? me.name : '', track: mp.track, racing: mp.players.some(p => !p.inLobby) }));
+  }
   if (mp.host) sendAll({ t: 'lobby', code: mp.code, track: mp.track, players: mp.players.map(p => ({ id: p.id, name: p.name, pal: p.pal, inLobby: p.inLobby, mate: p.mate, role: p.role })) });
   renderLobby();
 }
@@ -3846,7 +4070,7 @@ function mpToLobby() {   // a race still running carries on underneath, with thi
 function mpClose() {
   const peer = mp.peer;
   if (inVR) { leaveVrLobby(); const s = renderer.xr.getSession(); if (s) s.end(); }   // the lobby is gone: out of VR, to the menu
-  Object.assign(mp, { peer: null, conn: null, host: false, race: null, players: [], code: '' }); mp.conns.clear();
+  Object.assign(mp, { ws: null, peer: null, conn: null, host: false, race: null, players: [], code: '' }); mp.conns.clear();
   try { if (peer) peer.destroy(); } catch (e) { /* already gone */ }
   P.name = 'YOU'; racers.slice(1).forEach((r, i) => { r.name = NAMES[i]; });
   racers.forEach(r => { r.human = false; r.net = null; r.gunnerId = null; r.name2 = ''; });
@@ -3862,6 +4086,29 @@ function askName(next, back) {
 $('createBtn').addEventListener('click', () => { $('mpNote').textContent = ''; askName(name => mpCreate(name).then(showLobby)); });
 $('joinBtn').addEventListener('click', () => { $('mpNote').textContent = ''; $('joinNote').textContent = ''; show('join'); $('joinCode').focus(); });
 $('joinBackBtn').addEventListener('click', () => show('menu'));
+$('browseBtn').addEventListener('click', () => { $('mpNote').textContent = ''; show('browse'); });
+$('browseBackBtn').addEventListener('click', () => show('menu'));
+let browseBusy = false;
+async function refreshBrowse() {
+  if ($('browse').hidden || browseBusy) return;
+  browseBusy = true;
+  try {
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 6000);
+    const res = await fetch(RELAY_URL.replace(/^ws/, 'http') + '/lobbies', { signal: ac.signal, cache: 'no-store' }); clearTimeout(timer);
+    const list = await res.json(), ul = $('browseList'); ul.textContent = '';
+    for (const lb of Array.isArray(list) ? list : []) {
+      const li = document.createElement('li'), tag = document.createElement('span'), full = lb.players >= MP_MAX, code = String(lb.code).replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      li.append(document.createTextNode(cleanName(lb.name) + ' · ' + (TRACKS[lb.track] ? TRACKS[lb.track].name : 'Unknown track')));
+      tag.textContent = Math.min(lb.players | 0, MP_MAX) + '/' + MP_MAX + ' · ' + (full ? 'full' : lb.racing ? 'racing' : 'waiting'); li.append(tag);
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn'; b.textContent = 'Join'; b.disabled = full;
+      b.onclick = () => askName(name => mpJoin(code, name).then(showLobby), 'browse');
+      li.append(b); ul.append(li);
+    }
+    $('browseNote').textContent = ul.children.length ? 'A lobby that is racing can still be joined: you wait in it for the next race.' : 'No open lobbies right now. Create one and it shows up here for everyone.';
+  } catch (e) { $('browseNote').textContent = 'Could not reach the lobby service. Check the internet connection.'; }
+  browseBusy = false;
+}
+setInterval(refreshBrowse, 3000);
 $('joinGoBtn').addEventListener('click', () => {
   const code = $('joinCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 4) { $('joinNote').textContent = 'Lobby codes are 4 letters and numbers.'; return; }
